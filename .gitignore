@@ -1,0 +1,23 @@
+# Build artifacts & releases (attached to GitHub Releases instead of Git)
+dist/
+dist_v*/
+build/
+pyi_build/IsaacLanBridge/
+tools/
+
+# Python caches
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Binaries & archives
+*.exe
+*.dll
+*.zip
+!launcher/assets/item_icons.zip
+
+# Local runtime / personal save files
+*.dat
+*.log
+*.ini
+README_ДРУГУ.txt
