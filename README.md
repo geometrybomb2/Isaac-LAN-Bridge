@@ -1,4 +1,4 @@
-# Isaac LAN Bridge v3.0.1 + Online Desync Shield v2.3
+# Isaac LAN Bridge v3.0.2 + Online Desync Shield v2.3
 
 > **Created with Google Antigravity**
 >
@@ -10,7 +10,7 @@
 
 ## Скачать готовый `.exe` / Download
 
-Готовая сборка для Windows (`IsaacLanBridge.exe`, архив `Isaac-LAN-Bridge-Pack.zip` с инструкцией для друга и `SHA256SUMS.txt`) доступна в разделе **[Releases → v3.0.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0.1)**.
+Готовая сборка для Windows (`IsaacLanBridge.exe`, архив `Isaac-LAN-Bridge-Pack.zip` с инструкцией для друга и `SHA256SUMS.txt`) доступна в разделе **[Releases → v3.0.2](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0.2)**.
 
 *(В репозитории хранится только чистый исходный код — бинарники собираются и прикрепляются к релизам через GitHub Actions.)*
 
@@ -28,7 +28,9 @@
 
 ---
 
-## Что нового в v3.0.1 / v3.0 / v2.3
+## Что нового в v3.0.2 / v3.0.1 / v3.0 / v2.3
+
+> **КРИТИЧЕСКИЙ ФИКС v3.0.2:** в сборке `winmm.dll` через GitHub Actions MSYS2 MINGW32 статически вшита `libwinpthread-1.dll` (исправляет незапуск `isaac-ng.exe` из-за `STATUS_DLL_NOT_FOUND`), плюс добавлена строгая проверка таблицы импорта PE32 в CI/Release (только системные DLL Windows). После обновления нажмите **«Сохранить и применить»** во вкладке **«▶ СЕТЬ И МОД»**.
 
 > **Хотфикс v3.0.1:** убрана самосверка у Хоста (`127.0.0.1`), добавлен приоритет виртуальных LAN IP (**Porthole `10.x`**, Radmin `26.x`, Tailscale `100.64–127.x`) в кнопке «Копировать IP» и статусе лобби, фильтр собственных IP в UDP-автопоиске, фикс `Ctrl+V / C / X / A` на русской раскладке + меню ПКМ «Вставить» (поле `IP хоста` само переключается на «Прямой IP» при вставке).
 
@@ -65,7 +67,7 @@
 
 ## Быстрый старт / Quick Start
 
-1. Скачай `Isaac-LAN-Bridge-Pack.zip` (или `IsaacLanBridge.exe`) из [Releases v3.0.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0.1).
+1. Скачай `Isaac-LAN-Bridge-Pack.zip` (или `IsaacLanBridge.exe`) из [Releases v3.0.2](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0.2).
 2. Запусти `IsaacLanBridge.exe` — папка с `isaac-ng.exe` определится автоматически.
 3. Открой вкладку **«▶ СЕТЬ И МОД»** → нажми **«Установить / обновить Desync Shield v2.3»** и **«Сохранить и применить»**.
 4. Для игры через **Porthole** / Wi-Fi / Radmin:

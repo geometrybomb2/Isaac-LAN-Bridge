@@ -297,10 +297,49 @@ def test_updater_helpers() -> None:
 
 
 def test_dll_source_markers() -> None:
+    import struct
+
     cpp = (REPO_ROOT / "dll" / "winmm_bridge.cpp").read_text(encoding="utf-8")
     for marker in ("SIO_KEEPALIVE_VALS", "MSG_PING", "MSG_PONG", "LinkQuality:", "v2.0"):
         assert marker in cpp, f"Missing marker in winmm_bridge.cpp: {marker}"
-    print("[PASS] winmm_bridge.cpp v2.0 markers OK")
+
+    dll_path = REPO_ROOT / "build" / "winmm.dll"
+    if dll_path.is_file():
+        b = dll_path.read_bytes()
+        assert b[:2] == b"MZ"
+        pe = struct.unpack_from("<I", b, 0x3C)[0]
+        mach, nsec = struct.unpack_from("<HH", b, pe + 4)
+        opt_sz = struct.unpack_from("<H", b, pe + 20)[0]
+        opt = pe + 24
+        imp_rva = struct.unpack_from("<I", b, opt + 96 + 8)[0]
+        secs = []
+        for i in range(nsec):
+            vsz, vrva, rsz, rptr = struct.unpack_from("<IIII", b, opt + opt_sz + i * 40 + 8)
+            secs.append((vrva, max(vsz, rsz), rptr))
+
+        def r2o(r: int) -> int | None:
+            for vr, sz, rp in secs:
+                if vr <= r < vr + sz:
+                    return rp + (r - vr)
+            return None
+
+        off = r2o(imp_rva)
+        dlls: list[str] = []
+        while off is not None:
+            _, _, _, name_rva, _ = struct.unpack_from("<IIIII", b, off)
+            if not name_rva:
+                break
+            noff = r2o(name_rva)
+            assert noff is not None
+            dlls.append(b[noff : b.find(b"\x00", noff)].decode("ascii", "replace"))
+            off += 20
+        allowed = {"kernel32.dll", "ws2_32.dll", "msvcrt.dll", "winmm.dll", "ucrtbase.dll", "advapi32.dll", "user32.dll"}
+        bad = [d for d in dlls if d.lower() not in allowed and not d.lower().startswith("api-ms-win-crt-")]
+        assert mach == 0x14C, f"Expected PE32 0x14c, got {hex(mach)}"
+        assert not bad, f"Forbidden non-system DLL imports in build/winmm.dll: {bad}"
+        print(f"[PASS] winmm_bridge.cpp v2.0 markers & PE32 imports OK ({dlls})")
+    else:
+        print("[PASS] winmm_bridge.cpp v2.0 markers OK")
 
 
 def test_ip_priority_and_no_host_self_sync() -> None:
@@ -325,7 +364,7 @@ def test_ip_priority_and_no_host_self_sync() -> None:
     ]
 
     launcher_src = (LAUNCHER_DIR / "launcher.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "3.0.1"' in launcher_src
+    assert 'APP_VERSION = "3.0.2"' in launcher_src
     assert 'def _target_host(self)' not in launcher_src
     assert 'def _resolve_peer_target(' in launcher_src
 
