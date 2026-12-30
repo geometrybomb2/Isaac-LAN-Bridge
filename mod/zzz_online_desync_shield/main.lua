@@ -1,4 +1,4 @@
--- Online Desync Shield v2.3
+-- Online Desync Shield v2.4
 -- Companion patch mod + Co-op Checkpoint Save & Restore for Repentance+ online co-op (Isaac-Online-Modded).
 -- Folder prefix "zzz_" ensures it loads after !!mod config menu, EID, russkiy_perevod, and stats-plus.
 -- Must be installed and enabled on ALL players' clients.
@@ -1504,6 +1504,9 @@ local function captureCheckpoint(captureCleanStats)
     local okBw, bwPath = pcall(function() return g:GetStateFlag(safeEnum(GameStateFlag, "STATE_BACKWARDS_PATH") or 49) end)
     local isAscent = ((okBw and bwPath) or (okBwInit and bwInit and stage <= 6) or stage == 13) and true or false
 
+    local okTc, tcVal = pcall(function() return g.TimeCounter end)
+    local savedTimeCounter = (okTc and type(tcVal) == "number" and tcVal > 0) and math.floor(tcVal) or nil
+
     local cp = {
         version = CHECKPOINT_VERSION,
         stage = stage,
@@ -1523,6 +1526,7 @@ local function captureCheckpoint(captureCleanStats)
             treasureRoomsSkipped = runTreasureRoomsSkipped,
             planetariumVisited = (okPlanet and planetVisited) and true or false,
             ascent = isAscent,
+            timeCounter = savedTimeCounter,
             flags = flags,
         },
         pills = pills,
@@ -1956,6 +1960,18 @@ local function restoreHearts(p, pd)
     end
 end
 
+local function applySavedTimeCounter(cp)
+    if type(cp) ~= "table" or type(cp.runState) ~= "table" then
+        return
+    end
+    local tc = cp.runState.timeCounter
+    if type(tc) == "number" and tc > 0 then
+        pcall(function()
+            Game().TimeCounter = math.floor(tc)
+        end)
+    end
+end
+
 local function applyRunAndPillState(cp)
     local g = Game()
     local level = g:GetLevel()
@@ -2036,6 +2052,7 @@ local function applyRunAndPillState(cp)
                 g:SetStateFlag(safeEnum(GameStateFlag, "STATE_BACKWARDS_PATH") or 49, true)
             end)
         end
+        applySavedTimeCounter(cp)
     end
 end
 
@@ -2581,6 +2598,9 @@ local function startRestoreSequence(cp)
     local g = Game()
     local frame = g:GetFrameCount()
 
+    -- Restore real elapsed run timer before replaying marks so speedrun achievements don't falsely trigger
+    applySavedTimeCounter(cp)
+
     -- Pre-set Ascent / Backwards Path flags before any stage warp to Home / Ascent floors
     if type(cp.runState) == "table" and cp.runState.ascent == true then
         pcall(function()
@@ -3116,7 +3136,7 @@ local function onPostRender()
             seedStr = s
         end
         local banner = string.format(
-            "[DesyncShield v2.3] Seed:%s | Stats+:%s/%s MCM:%s EID:%s CKPT:%s",
+            "[DesyncShield v2.4] Seed:%s | Stats+:%s/%s MCM:%s EID:%s CKPT:%s",
             seedStr, STATUS.statsTearCap, STATUS.statsSpawn, STATUS.mcm, STATUS.eid, STATUS.ckpt
         )
         local alpha = 1.0
@@ -3215,6 +3235,6 @@ local ok4, err4 = pcall(patchEID)
 if not ok4 then log("EID patch error: " .. tostring(err4)) end
 
 log(string.format(
-    "Loaded v2.3 | StatsCap=%s StatsSpawn=%s MCM=%s EID=%s RNG=%s CKPT=%s",
+    "Loaded v2.4 | StatsCap=%s StatsSpawn=%s MCM=%s EID=%s RNG=%s CKPT=%s",
     STATUS.statsTearCap, STATUS.statsSpawn, STATUS.mcm, STATUS.eid, STATUS.rng, STATUS.ckpt
 ))

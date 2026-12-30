@@ -94,9 +94,9 @@ from updater import (  # noqa: E402
 # Регистрируем шрифт игры ДО создания окна CTk!
 FONT_ISAAC = load_isaac_font()
 
-APP_TITLE = "Isaac LAN Bridge v3.0.3 — Repentance+"
-APP_VERSION = "3.0.3"
-MOD_VERSION = "2.3"
+APP_TITLE = "Isaac LAN Bridge v3.1 — Repentance+"
+APP_VERSION = "3.1"
+MOD_VERSION = "2.4"
 DEFAULT_PORT = 27055
 STEAM_APP_ID = "250900"
 INI_NAME = "isaac_lan_bridge.ini"

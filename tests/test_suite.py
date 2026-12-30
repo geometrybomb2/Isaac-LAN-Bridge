@@ -68,7 +68,7 @@ def _strip_lua_comments_and_strings(text: str) -> str:
 def test_mod_metadata_and_lua() -> None:
     meta = ET.parse(MOD_DIR / "metadata.xml").getroot()
     ver = (meta.findtext("version") or "").strip()
-    assert ver == "2.3", f"Expected metadata version 2.3, got {ver}"
+    assert ver == "2.4", f"Expected metadata version 2.4, got {ver}"
 
     lua_path = MOD_DIR / "main.lua"
     text = lua_path.read_text(encoding="utf-8")
@@ -91,7 +91,9 @@ def test_mod_metadata_and_lua() -> None:
         "tLazarusForms",
         "onPrePickupCollision",
         "homeBedroomSaved",
-        "v2.3",
+        "timeCounter",
+        "applySavedTimeCounter",
+        "v2.4",
     ):
         assert marker in text, f"Missing expected v2.3 marker in main.lua: {marker}"
 
@@ -198,6 +200,14 @@ def test_stages_marks_and_hash_compat() -> None:
     compat["killedMarks"]["delirium"] = False
     compat["killedMarks"]["megaSatan"] = False
     assert hm.compute_checkpoint_hash(compat) == h_base, "Empty/false v2.3 fields must not alter v2.1 hash!"
+
+    # timeCounter MUST NOT alter checkpoint hash (avoids false P1/P2 mismatches & snapshot spam)
+    with_tc = copy.deepcopy(base)
+    with_tc["runState"]["timeCounter"] = 36900  # 20:30 at 30 ticks/s
+    assert hm.compute_checkpoint_hash(with_tc) == h_base, "timeCounter must not alter checkpoint hash!"
+    tc_summary = hm.parse_checkpoint_summary(with_tc)
+    assert tc_summary["timeCounter"] == 36900
+    assert "20:30" in hm.format_summary_text(tc_summary)
 
     # Non-default v2.2/v2.3 fields MUST change the hash
     mutations = []
@@ -377,7 +387,7 @@ def test_ip_priority_and_no_host_self_sync() -> None:
     ]
 
     launcher_src = (LAUNCHER_DIR / "launcher.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "3.0.3"' in launcher_src
+    assert 'APP_VERSION = "3.1"' in launcher_src
     assert 'def _target_host(self)' not in launcher_src
     assert 'def _resolve_peer_target(' in launcher_src
 

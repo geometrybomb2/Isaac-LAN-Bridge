@@ -403,6 +403,8 @@ def parse_checkpoint_summary(data: dict) -> dict:
     mega_open = bool(isinstance(rs, dict) and rs.get("megaSatanDoorOpen"))
     ascent = bool(isinstance(rs, dict) and rs.get("ascent"))
     skipped_tr = int(rs.get("treasureRoomsSkipped", 0) or 0) if isinstance(rs, dict) else 0
+    raw_tc = rs.get("timeCounter") if isinstance(rs, dict) else None
+    time_counter = int(raw_tc) if isinstance(raw_tc, (int, float)) and raw_tc > 0 else None
 
     players_info: list[dict] = []
     for p in data.get("players") or []:
@@ -432,6 +434,7 @@ def parse_checkpoint_summary(data: dict) -> dict:
         "megaSatanDoorOpen": mega_open,
         "ascent": ascent,
         "treasureRoomsSkipped": skipped_tr,
+        "timeCounter": time_counter,
         "numPlayers": int(data.get("numPlayers", len(players_info)) or len(players_info)),
         "players": players_info,
         "hasPrevFloor": isinstance(data.get("prevFloor"), dict),
@@ -445,8 +448,13 @@ def format_summary_text(summary: dict) -> str:
         for p in (summary.get("players") or [])
     ) or "—"
     mega = " | Дверь Мега Сатаны: ОТКРЫТА" if summary.get("megaSatanDoorOpen") else ""
+    tc = summary.get("timeCounter")
+    time_str = ""
+    if isinstance(tc, (int, float)) and tc > 0:
+        secs = int(tc) // 30
+        time_str = f"  |  ⏱ {secs // 60:02d}:{secs % 60:02d}"
     return (
-        f"Этаж: {summary.get('stageName', '?')}  |  Хэш: {summary.get('hash', '?')}{mega}\n"
+        f"Этаж: {summary.get('stageName', '?')}  |  Хэш: {summary.get('hash', '?')}{time_str}{mega}\n"
         f"Марки: {marks}\n"
         f"Игроки: {players}"
     )

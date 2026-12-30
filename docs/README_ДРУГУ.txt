@@ -1,4 +1,8 @@
-=== Isaac LAN Bridge v3.0.3 + Online Desync Shield v2.3 ===
+=== Isaac LAN Bridge v3.1 + Online Desync Shield v2.4 ===
+
+Что нового в v3.1 + Desync Shield v2.4:
+- Сохранение и восстановление реального времени забега (TimeCounter) в save1.dat — таймер на HUD остаётся честным, а скоростные ачивки (например, Zip!) больше не выпадают случайно при откате.
+- В сводке сейва в лаунчере теперь отображается сохранённое время (⏱ MM:SS).
 
 Фикс v3.0.3:
 - Исправлена ошибка «Failed to load Python DLL ...\_MEI...\python312.dll» при автообновлении (очистка переменных окружения PyInstaller + повтор copy /Y при замене .exe).

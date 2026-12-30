@@ -198,7 +198,7 @@ def analyze_local_logs(isaac_dir: Path | None) -> dict:
         for s in sync_lines:
             parts.append(f"  • {s}")
     else:
-        parts.append("  Пока нет записей (появятся после запуска забега с Desync Shield v2.3).")
+        parts.append("  Пока нет записей (появятся после запуска забега с Desync Shield v2.4).")
     parts.append("")
 
     parts.append(f"── 4. ПОСЛЕДНИЕ ЧЕКПОИНТЫ ({len(ckpt_lines)}) ──")

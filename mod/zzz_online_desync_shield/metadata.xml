@@ -2,7 +2,7 @@
 <metadata>
     <name>Online Desync Shield</name>
     <directory>zzz_online_desync_shield</directory>
-    <description>Fixes mod-induced online co-op desyncs in Repentance+ (Isaac-Online-Modded) and adds a deterministic Co-op Checkpoint Save &amp; Restore system: full vanilla Tainted character support (T. Lazarus auto-Flip, T. Cain Bag pickup drop, T. Lost Holy Card, T. ??? Poop Mana, Keeper/T.Keeper, Forgotten/Jacob&amp;Esau restore zone), Delirium 2x2 / Mother / Mega Satan tracking &amp; replay, full Strange Door / Ascent / Home (Day/Night) Beast-path protection, Planetarium tracking, silent pre-boss auto-saves, and hidden [SYNC] logging.</description>
-    <version>2.3</version>
+    <description>Fixes mod-induced online co-op desyncs in Repentance+ (Isaac-Online-Modded) and adds a deterministic Co-op Checkpoint Save &amp; Restore system: full vanilla Tainted character support (T. Lazarus auto-Flip, T. Cain Bag pickup drop, T. Lost Holy Card, T. ??? Poop Mana, Keeper/T.Keeper, Forgotten/Jacob&amp;Esau restore zone), Delirium 2x2 / Mother / Mega Satan tracking &amp; replay, full Strange Door / Ascent / Home (Day/Night) Beast-path protection, honest TimeCounter preservation (prevents accidental speedrun achievements on restore), Planetarium tracking, silent pre-boss auto-saves, and hidden [SYNC] logging.</description>
+    <version>2.4</version>
     <visibility>Private</visibility>
 </metadata>
