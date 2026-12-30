@@ -23,6 +23,7 @@ ASSETS_DIR = LAUNCHER_DIR / "assets"
 sys.path.insert(0, str(LAUNCHER_DIR))
 import diagnostics as diag  # noqa: E402
 import history_manager as hm  # noqa: E402
+import sync_protocol as sp  # noqa: E402
 import updater  # noqa: E402
 
 
@@ -302,6 +303,72 @@ def test_dll_source_markers() -> None:
     print("[PASS] winmm_bridge.cpp v2.0 markers OK")
 
 
+def test_ip_priority_and_no_host_self_sync() -> None:
+    assert sp.prioritize_display_ips(["192.168.0.108", "10.99.53.239"]) == [
+        "10.99.53.239",
+        "192.168.0.108",
+    ]
+    assert sp.prioritize_display_ips([
+        "169.254.1.2",
+        "192.168.1.5",
+        "100.80.1.9",
+        "26.10.2.3",
+        "10.99.53.239",
+        "127.0.0.1",
+        "10.99.53.239",
+    ]) == [
+        "10.99.53.239",
+        "26.10.2.3",
+        "100.80.1.9",
+        "192.168.1.5",
+        "169.254.1.2",
+    ]
+
+    launcher_src = (LAUNCHER_DIR / "launcher.py").read_text(encoding="utf-8")
+    assert 'APP_VERSION = "3.0.1"' in launcher_src
+    assert 'def _target_host(self)' not in launcher_src
+    assert 'def _resolve_peer_target(' in launcher_src
+
+    assert 'def _on_ctrl_keypress(' in launcher_src
+    assert 'def _show_entry_context_menu(' in launcher_src
+    assert 'def _paste_into_widget(' in launcher_src
+
+    # Verify host mode returns None instead of 127.0.0.1 when no remote peer connected
+    class _DummyVar:
+        def __init__(self, v):
+            self._v = v
+
+        def get(self):
+            return self._v
+
+    class _DummySrv:
+        running = True
+
+    import launcher as lmod
+
+    dummy = object.__new__(lmod.LauncherApp)
+    dummy.mode_var = _DummyVar("host")
+    dummy.host_ip_var = _DummyVar("127.0.0.1")
+    dummy.local_ips = ["10.99.53.239", "192.168.0.108"]
+    dummy.local_ip_primary = "10.99.53.239"
+    dummy.last_peer_ip = ""
+    dummy.sync_server = _DummySrv()
+    assert dummy._resolve_peer_target("sync", silent=True) is None
+    dummy.last_peer_ip = "10.99.53.239"
+    assert dummy._resolve_peer_target("sync", silent=True) is None
+    dummy.last_peer_ip = "127.0.0.1"
+    assert dummy._resolve_peer_target("sync", silent=True) is None
+    dummy.last_peer_ip = "10.99.53.49"
+    assert dummy._resolve_peer_target("sync", silent=True) == "10.99.53.49"
+    # client_direct blocks self-loop when local server is running, allows Porthole loopback when not
+    dummy.mode_var = _DummyVar("client_direct")
+    dummy.host_ip_var = _DummyVar("127.0.0.1")
+    assert dummy._resolve_peer_target("sync", silent=True) is None
+    dummy.sync_server.running = False
+    assert dummy._resolve_peer_target("sync", silent=True) == "127.0.0.1"
+    print("[PASS] IP priority & host self-sync protection OK")
+
+
 def main() -> None:
     test_mod_metadata_and_lua()
     test_zero_pil_and_assets()
@@ -310,6 +377,7 @@ def main() -> None:
     test_diagnostics_link_quality()
     test_updater_helpers()
     test_dll_source_markers()
+    test_ip_priority_and_no_host_self_sync()
     print("ALL PORTABLE TESTS PASSED!")
 
 

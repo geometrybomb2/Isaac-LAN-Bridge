@@ -1,4 +1,4 @@
-# Isaac LAN Bridge v3.0 + Online Desync Shield v2.3
+# Isaac LAN Bridge v3.0.1 + Online Desync Shield v2.3
 
 > **Created with Google Antigravity**
 >
@@ -10,7 +10,7 @@
 
 ## Скачать готовый `.exe` / Download
 
-Готовая сборка для Windows (`IsaacLanBridge.exe`, архив `Isaac-LAN-Bridge-Pack.zip` с инструкцией для друга и `SHA256SUMS.txt`) доступна в разделе **[Releases → v3.0](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0)**.
+Готовая сборка для Windows (`IsaacLanBridge.exe`, архив `Isaac-LAN-Bridge-Pack.zip` с инструкцией для друга и `SHA256SUMS.txt`) доступна в разделе **[Releases → v3.0.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0.1)**.
 
 *(В репозитории хранится только чистый исходный код — бинарники собираются и прикрепляются к релизам через GitHub Actions.)*
 
@@ -28,9 +28,11 @@
 
 ---
 
-## Что нового в v3.0 / v2.3
+## Что нового в v3.0.1 / v3.0 / v2.3
 
-### 1. GUI-лаунчер `Isaac LAN Bridge v3.0` (`launcher/`)
+> **Хотфикс v3.0.1:** убрана самосверка у Хоста (`127.0.0.1`), добавлен приоритет виртуальных LAN IP (**Porthole `10.x`**, Radmin `26.x`, Tailscale `100.64–127.x`) в кнопке «Копировать IP» и статусе лобби, фильтр собственных IP в UDP-автопоиске, фикс `Ctrl+V / C / X / A` на русской раскладке + меню ПКМ «Вставить» (поле `IP хоста` само переключается на «Прямой IP» при вставке).
+
+### 1. GUI-лаунчер `Isaac LAN Bridge v3.0.1` (`launcher/`)
 - **Оформление в стиле меню Repentance+:** шрифт `IsaacTeamMeat.ttf`, рваные кнопки `SketchButton`, портреты 41 персонажа, пиксельные марки боссов, питомцы под листочком и **909 иконок** предметов/тринкетов (`item_icons.zip`, ленивый рендер без `PIL`).
 - **10-марковый Post-it в редакторе сейва (`save_editor.py`):** добавлены кликабельные марки **Delirium** и **Mega Satan** (`3 / 4 / 3`), этажи **Home (Day)** и **Home (Night)**, переключатель **Ascent (Home / The Beast)**, счётчик **Планетария** (`0..6`), мешок **T. Cain (`Bag of Crafting`, до 8 пикапов)**, чёрные сердца + живой пиксельный HUD сердец, режимы **«Плитки»** / **«Список»**, заряды активок, карты/руны/пилюли (`×2` Horse Pill) и тринкеты.
 - **Тихое автообновление (`updater.py`):** при запуске в фоне проверяет `releases/latest` на GitHub → при выходе новой версии подсвечивает золотой кликабельный значок **`↑ vX.Y`** в шапке → скачивает `.exe`, сверяет **SHA-256** по `SHA256SUMS.txt` и безопасно перезапускает приложение.
@@ -63,7 +65,7 @@
 
 ## Быстрый старт / Quick Start
 
-1. Скачай `Isaac-LAN-Bridge-Pack.zip` (или `IsaacLanBridge.exe`) из [Releases v3.0](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0).
+1. Скачай `Isaac-LAN-Bridge-Pack.zip` (или `IsaacLanBridge.exe`) из [Releases v3.0.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.0.1).
 2. Запусти `IsaacLanBridge.exe` — папка с `isaac-ng.exe` определится автоматически.
 3. Открой вкладку **«▶ СЕТЬ И МОД»** → нажми **«Установить / обновить Desync Shield v2.3»** и **«Сохранить и применить»**.
 4. Для игры через **Porthole** / Wi-Fi / Radmin:

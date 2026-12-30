@@ -76,6 +76,7 @@ from save_editor import (  # noqa: E402
 )
 from sync_protocol import (  # noqa: E402
     CoopSyncServer,
+    get_all_local_ipv4s,
     offer_mod_to_peer,
     offer_save_to_peer,
     ping_bridge_host,
@@ -93,8 +94,8 @@ from updater import (  # noqa: E402
 # Регистрируем шрифт игры ДО создания окна CTk!
 FONT_ISAAC = load_isaac_font()
 
-APP_TITLE = "Isaac LAN Bridge v3.0 — Repentance+"
-APP_VERSION = "3.0"
+APP_TITLE = "Isaac LAN Bridge v3.0.1 — Repentance+"
+APP_VERSION = "3.0.1"
 MOD_VERSION = "2.3"
 DEFAULT_PORT = 27055
 STEAM_APP_ID = "250900"
@@ -161,28 +162,7 @@ def find_isaac_dir() -> Path | None:
 
 
 def get_local_ipv4s() -> list[str]:
-    ips: list[str] = []
-    try:
-        hostname = socket.gethostname()
-        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
-            ip = info[4][0]
-            if not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)
-    except OSError:
-        pass
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0.2)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        if not ip.startswith("127."):
-            if ip in ips:
-                ips.remove(ip)
-            ips.insert(0, ip)
-    except OSError:
-        pass
-    return ips or ["127.0.0.1"]
+    return get_all_local_ipv4s()
 
 
 class LauncherApp(ctk.CTk):
@@ -229,6 +209,9 @@ class LauncherApp(ctk.CTk):
         self._mark_mini_icons: dict[str, tk.PhotoImage] = {}
         self._load_ui_sprites()
         self._build_ui()
+        self._entry_menu = tk.Menu(self, tearoff=0)
+        self.bind_all("<Control-KeyPress>", self._on_ctrl_keypress, add="+")
+        self.bind_class("Entry", "<Button-3>", self._show_entry_context_menu, add="+")
 
         detected = find_isaac_dir()
         if detected:
@@ -455,13 +438,14 @@ class LauncherApp(ctk.CTk):
             variant="paper", bg=PAPER_WASH, font_family=FONT_ISAAC, font_size=9, command=self._copy_ip,
         ).pack(side="right")
 
-        ctk.CTkLabel(
+        self.sync_hint_lbl = ctk.CTkLabel(
             c_sync,
             text="Wi-Fi, Porthole Virtual LAN и Radmin/Tailscale. При запуске игры порт освобождается сам.",
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
             text_color=INK_SOFT,
             height=14,
-        ).pack(anchor="w", padx=10, pady=(0, 3))
+        )
+        self.sync_hint_lbl.pack(anchor="w", padx=10, pady=(0, 3))
 
         row_conn = ctk.CTkFrame(c_sync, fg_color="transparent")
         row_conn.pack(fill="x", padx=8, pady=(0, 3))
@@ -649,6 +633,8 @@ class LauncherApp(ctk.CTk):
             font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
         )
         self.ip_entry.pack(side="left", padx=(6, 8))
+        self.ip_entry.bind("<KeyRelease>", self._on_ip_entry_edit, add="+")
+        self.ip_entry.bind("<<Paste>>", self._on_ip_entry_edit, add="+")
         self.porthole_btn = SketchButton(
             r_net, text="Porthole (127.0.0.1)", width=164, height=26, variant="paper", bg=PAPER_WASH,
             font_family=FONT_ISAAC, font_size=10, command=self._preset_porthole,
@@ -739,13 +725,50 @@ class LauncherApp(ctk.CTk):
             pass
         return DEFAULT_PORT
 
-    def _target_host(self) -> str:
+    def _self_ips(self) -> set[str]:
+        return set(self.local_ips) | {"127.0.0.1", "localhost", "::1"}
+
+    def _resolve_peer_target(self, action: str = "sync", silent: bool = False) -> str | None:
         mode = self.mode_var.get()
+        self_ips = self._self_ips()
+
         if mode == "host":
-            return "127.0.0.1"
+            peer = (self.last_peer_ip or "").strip()
+            if peer and peer not in self_ips:
+                return peer
+            if not silent:
+                if action in ("sync", "ping"):
+                    msg = (
+                        f"Ты в режиме ХОСТА ({self.local_ip_primary}).\n\n"
+                        "Просто нажми «Открыть лобби-сверку (порт 27055)» и подожди.\n"
+                        "Друг (Клиент) должен нажать «Свериться с другом» — результат "
+                        "автоматически появится у вас обоих!"
+                    )
+                else:
+                    msg = (
+                        f"Ты в режиме ХОСТА ({self.local_ip_primary}), и друг ещё не подключён.\n\n"
+                        "Открой «Лобби-сверку (порт 27055)» и попроси друга:\n"
+                        "• нажать «Свериться с другом» (чтобы сохранить его IP), или\n"
+                        "• нажать «Запросить сейв у друга»."
+                    )
+                self._set_status("Режим хоста: открой лобби-сверку — сверку запускает друг (Клиент).", AMBER_INK)
+                messagebox.showinfo("Режим Хоста", msg, parent=self)
+            return None
+
         if mode == "client_auto":
             return "auto"
-        return self.host_ip_var.get().strip() or "127.0.0.1"
+
+        target = self.host_ip_var.get().strip() or "127.0.0.1"
+        if self.sync_server and self.sync_server.running and target in self_ips:
+            if not silent:
+                msg = (
+                    "У тебя самого открыта лобби-сверка на этом порту.\n"
+                    "Останови её, чтобы не подключаться к самому себе."
+                )
+                self._set_status("Останови свою лобби-сверку перед подключением к 127.0.0.1.", AMBER_INK)
+                messagebox.showwarning("Сверка с самим собой", msg, parent=self)
+            return None
+        return target
 
     def _build_local_manifest(self) -> dict:
         d = self._get_isaac_dir()
@@ -1091,7 +1114,10 @@ class LauncherApp(ctk.CTk):
         self._refresh_checklist()
 
     def _run_sync(self):
-        host, port = self._target_host(), self._parse_port()
+        host = self._resolve_peer_target("sync")
+        if not host:
+            return
+        port = self._parse_port()
         lm = self._build_local_manifest()
         self._set_status(f"Сверка с {host}:{port}...", INK_SOFT)
 
@@ -1136,7 +1162,10 @@ class LauncherApp(ctk.CTk):
         ver = (sh.get("version") if sh else MOD_VERSION) or MOD_VERSION
         if not messagebox.askyesno("Отправка Desync Shield", f"Отправить другу v{ver} ({lua_hash})?", parent=self):
             return
-        host, port = self._target_host(), self._parse_port()
+        host = self._resolve_peer_target("send_mod")
+        if not host:
+            return
+        port = self._parse_port()
         self._set_status(f"Отправка Desync Shield v{ver} ({lua_hash})...", BLUE_INK)
         threading.Thread(
             target=lambda: self._set_status(
@@ -1155,7 +1184,10 @@ class LauncherApp(ctk.CTk):
             return
         if not messagebox.askyesno("Отправка save1.dat", f"Отправить другу?\n\n{format_summary_text(summary)}", parent=self):
             return
-        host, port = self._target_host(), self._parse_port()
+        host = self._resolve_peer_target("send_save")
+        if not host:
+            return
+        port = self._parse_port()
         self._set_status(f"Отправка save1.dat [{summary['hash']}] к {host}:{port}...", BLUE_INK)
         threading.Thread(
             target=lambda: self._set_status(
@@ -1168,7 +1200,10 @@ class LauncherApp(ctk.CTk):
         if not d:
             messagebox.showwarning("Нет папки", "Сначала выбери папку с isaac-ng.exe.", parent=self)
             return
-        host, port = self._target_host(), self._parse_port()
+        host = self._resolve_peer_target("request_save")
+        if not host:
+            return
+        port = self._parse_port()
         self._set_status(f"Запрос save1.dat у {host}:{port}...", BLUE_INK)
 
         def _worker():
@@ -1362,10 +1397,117 @@ class LauncherApp(ctk.CTk):
         except Exception:
             pass
 
+    def _on_ip_entry_edit(self, _event=None):
+        if self.mode_var.get() == "client_auto":
+            self.mode_var.set("client_direct")
+            self._update_mode_ui()
+
+    def _paste_into_widget(self, w) -> bool:
+        if str(w.cget("state")) == "disabled":
+            return False
+        try:
+            text = self.clipboard_get()
+        except tk.TclError:
+            return False
+        if not isinstance(text, str):
+            return False
+        if isinstance(w, tk.Entry):
+            text = text.replace("\r", "").replace("\n", "").strip()
+            try:
+                if w.selection_present():
+                    w.delete("sel.first", "sel.last")
+            except tk.TclError:
+                pass
+            w.insert("insert", text)
+            if hasattr(self, "ip_entry") and w is getattr(self.ip_entry, "_entry", None):
+                self._on_ip_entry_edit()
+            return True
+        if isinstance(w, tk.Text):
+            try:
+                sel_start = w.index("sel.first")
+                sel_end = w.index("sel.last")
+                w.delete(sel_start, sel_end)
+            except tk.TclError:
+                pass
+            w.insert("insert", text)
+            return True
+        return False
+
+    def _on_ctrl_keypress(self, event):
+        w = event.widget
+        if not isinstance(w, (tk.Entry, tk.Text)):
+            return None
+        kc = getattr(event, "keycode", 0)
+        ks = (getattr(event, "keysym", "") or "").lower()
+        if kc == 86:  # V / М
+            self._paste_into_widget(w)
+            return "break"
+        if kc == 67 and ks != "c":  # C / С
+            w.event_generate("<<Copy>>")
+            return "break"
+        if kc == 88 and ks != "x":  # X / Ч
+            if str(w.cget("state")) != "disabled":
+                w.event_generate("<<Cut>>")
+            return "break"
+        if kc == 65:  # A / Ф
+            if isinstance(w, tk.Entry):
+                w.select_range(0, "end")
+                w.icursor("end")
+            else:
+                w.tag_add("sel", "1.0", "end")
+            return "break"
+        return None
+
+    def _show_entry_context_menu(self, event):
+        w = event.widget
+        if not isinstance(w, tk.Entry):
+            return
+        disabled = str(w.cget("state")) == "disabled"
+        try:
+            w.focus_set()
+        except tk.TclError:
+            pass
+        m = self._entry_menu
+        m.delete(0, "end")
+        m.add_command(
+            label="Вставить (Ctrl+V)",
+            state="disabled" if disabled else "normal",
+            command=lambda: self._paste_into_widget(w),
+        )
+        m.add_command(
+            label="Копировать (Ctrl+C)",
+            command=lambda: w.event_generate("<<Copy>>"),
+        )
+        m.add_command(
+            label="Вырезать (Ctrl+X)",
+            state="disabled" if disabled else "normal",
+            command=lambda: w.event_generate("<<Cut>>"),
+        )
+        m.add_separator()
+        m.add_command(
+            label="Выделить всё (Ctrl+A)",
+            command=lambda: (w.select_range(0, "end"), w.icursor("end")),
+        )
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
     def _update_mode_ui(self):
-        is_direct = self.mode_var.get() == "client_direct"
-        self.ip_entry.configure(state="normal" if is_direct else "disabled")
+        mode = self.mode_var.get()
+        is_direct = mode == "client_direct"
+        ip_editable = mode in ("client_auto", "client_direct")
+        self.ip_entry.configure(state="normal" if ip_editable else "disabled")
         self.porthole_btn.configure(state="normal" if is_direct else "disabled")
+        if hasattr(self, "sync_hint_lbl"):
+            if mode == "host":
+                self.sync_hint_lbl.configure(
+                    text=f"Режим ХОСТА ({self.local_ip_primary}): открой лобби-сверку и жди — друг нажмёт «Свериться с другом»."
+                )
+            else:
+                self.sync_hint_lbl.configure(
+                    text="Wi-Fi, Porthole Virtual LAN и Radmin/Tailscale. При запуске игры порт освобождается сам."
+                )
         self._refresh_checklist()
 
     def _preset_porthole(self):
@@ -1432,7 +1574,10 @@ class LauncherApp(ctk.CTk):
         self._set_status(f"Online Desync Shield v{MOD_VERSION} установлен!", MOSS_GREEN)
 
     def _run_ping(self):
-        host, port = self._target_host(), self._parse_port()
+        host = self._resolve_peer_target("ping")
+        if not host:
+            return
+        port = self._parse_port()
         self._set_status(f"Проверка пинга до {host}:{port}...", INK_SOFT)
         threading.Thread(
             target=lambda: self._set_status(*(lambda r: (r[1], MOSS_GREEN if r[0] else BLOOD_RED))(ping_bridge_host(host, port))),

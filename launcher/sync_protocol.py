@@ -157,11 +157,69 @@ def _get_ipv4_interfaces() -> list[tuple[str, str]]:
     return result
 
 
+def _ip_priority(ip: str) -> int:
+    """Меньше = выше приоритет отображения (сначала виртуальные LAN/VPN Porthole/Radmin/Tailscale)."""
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return 9
+    try:
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return 9
+    if a == 10:  # Porthole Virtual LAN / VPN
+        return 0
+    if a == 26:  # Radmin VPN
+        return 1
+    if a == 100 and 64 <= b <= 127:  # Tailscale / CGNAT
+        return 2
+    if (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31):  # Стандартная локалка Wi-Fi/Ethernet
+        return 3
+    if a == 169 and b == 254:  # Link-local
+        return 5
+    return 4
+
+
+def prioritize_display_ips(ips: list[str]) -> list[str]:
+    """Дедуплицирует IPv4-список и поднимает виртуальные LAN-адреса (Porthole 10.x, Radmin 26.x, Tailscale 100.64/10) наверх."""
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for ip in ips:
+        s = (ip or "").strip()
+        if not s or s.startswith("127.") or s == "0.0.0.0" or s in seen:
+            continue
+        seen.add(s)
+        uniq.append(s)
+    return sorted(uniq, key=_ip_priority)
+
+
+def get_all_local_ipv4s() -> list[str]:
+    """Возвращает все активные локальные IPv4-адреса с приоритетом виртуальных LAN/VPN."""
+    ips = [ip for ip, _ in _get_ipv4_interfaces()]
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ips.append(info[4][0])
+    except OSError:
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.2)
+        s.connect(("8.8.8.8", 80))
+        ips.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    ordered = prioritize_display_ips(ips)
+    return ordered or ["127.0.0.1"]
+
+
 def discover_wifi_host(port: int, timeout: float = 1.2) -> str | None:
     """Мульти-интерфейсный UDP-автопоиск (Wi-Fi / Ethernet / Porthole Virtual LAN / Radmin / Tailscale)."""
     socks: list[socket.socket] = []
     disc_port = port + 1
     msg = b"ISAAC_LAN_DISCOVER"
+    ifaces = _get_ipv4_interfaces()
+    self_ips = {ip for ip, _ in ifaces} | {"127.0.0.1"}
 
     def _try_send(s: socket.socket, dest: str) -> None:
         try:
@@ -170,7 +228,7 @@ def discover_wifi_host(port: int, timeout: float = 1.2) -> str | None:
             pass
 
     try:
-        for ip_str, bcast_str in _get_ipv4_interfaces():
+        for ip_str, bcast_str in ifaces:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
             try:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -209,6 +267,8 @@ def discover_wifi_host(port: int, timeout: float = 1.2) -> str | None:
                 try:
                     data, addr = s.recvfrom(128)
                     if data.startswith(b"ISAAC_LAN_HERE:"):
+                        if addr[0] in self_ips:
+                            continue
                         return addr[0]
                 except OSError:
                     continue
