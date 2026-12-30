@@ -7,10 +7,12 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #include <windows.h>
 #include <mmsystem.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -18,11 +20,21 @@
 #include <cwchar>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifndef SIO_KEEPALIVE_VALS
+#define SIO_KEEPALIVE_VALS _WSAIOW(IOC_VENDOR, 4)
+#endif
+struct BridgeTcpKeepAlive {
+    u_long onoff;
+    u_long keepalivetime;
+    u_long keepaliveinterval;
+};
 
 // ============================================================================
 // System32 winmm.dll lazy forwarding (loader-lock safe)
@@ -217,6 +229,18 @@ static void LoadConfig(const std::wstring& exeDir) {
     GetPrivateProfileStringW(L"Bridge", L"HostAddress", L"auto", addrBuf, 256, iniPath.c_str());
     g_cfg.hostAddress = NarrowFromWide(addrBuf);
     if (g_cfg.hostAddress.empty()) g_cfg.hostAddress = "auto";
+
+    // Rotate log file if > 2 MB so it never grows unbounded across sessions
+    if (g_cfg.debugLog && !g_logPath.empty()) {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (GetFileAttributesExW(g_logPath.c_str(), GetFileExInfoStandard, &fad)) {
+            ULONGLONG sz = (static_cast<ULONGLONG>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+            if (sz > 2ULL * 1024ULL * 1024ULL) {
+                std::wstring oldPath = g_logPath + L".old";
+                MoveFileExW(g_logPath.c_str(), oldPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+            }
+        }
+    }
 }
 
 // ============================================================================
@@ -235,6 +259,62 @@ static Fn_EOS_ProductUserId_FromString              g_puidFromString = nullptr;
 static std::atomic<bool> g_running{false};
 static std::atomic<bool> g_wsaReady{false};
 static std::atomic<uint64_t> g_txLan{0}, g_txEos{0}, g_rxLan{0}, g_rxEos{0};
+
+struct LinkMetrics {
+    double rttSumMs = 0.0;
+    double rttMaxMs = 0.0;
+    double jitterSumMs = 0.0;
+    double lastRttMs = -1.0;
+    uint64_t samples = 0;
+};
+static std::mutex g_metricsMutex;
+static LinkMetrics g_linkMetrics;
+static LARGE_INTEGER g_qpcFreq{};
+
+static void ResetLinkMetrics() {
+    std::lock_guard<std::mutex> lock(g_metricsMutex);
+    g_linkMetrics = LinkMetrics{};
+}
+
+static void LogAndMaybeResetLinkQuality(bool reset) {
+    LinkMetrics snap{};
+    {
+        std::lock_guard<std::mutex> lock(g_metricsMutex);
+        snap = g_linkMetrics;
+        if (reset) g_linkMetrics = LinkMetrics{};
+    }
+    if (snap.samples == 0) return;
+    double avg = snap.rttSumMs / static_cast<double>(snap.samples);
+    double jit = snap.samples > 1 ? (snap.jitterSumMs / static_cast<double>(snap.samples - 1)) : 0.0;
+    BridgeLog(
+        "LinkQuality: rtt_avg=%.1fms rtt_max=%.1fms jitter=%.1fms samples=%llu tx_lan=%llu rx_lan=%llu tx_eos=%llu rx_eos=%llu",
+        avg, snap.rttMaxMs, jit,
+        (unsigned long long)snap.samples,
+        (unsigned long long)g_txLan.load(),
+        (unsigned long long)g_rxLan.load(),
+        (unsigned long long)g_txEos.load(),
+        (unsigned long long)g_rxEos.load()
+    );
+}
+
+static void RecordRttSample(double rttMs) {
+    if (rttMs < 0.0 || rttMs > 10000.0) return;
+    bool shouldLog = false;
+    {
+        std::lock_guard<std::mutex> lock(g_metricsMutex);
+        if (g_linkMetrics.lastRttMs >= 0.0) {
+            g_linkMetrics.jitterSumMs += std::fabs(rttMs - g_linkMetrics.lastRttMs);
+        }
+        g_linkMetrics.lastRttMs = rttMs;
+        g_linkMetrics.rttSumMs += rttMs;
+        if (rttMs > g_linkMetrics.rttMaxMs) g_linkMetrics.rttMaxMs = rttMs;
+        g_linkMetrics.samples++;
+        if (g_linkMetrics.samples % 12 == 0) shouldLog = true;
+    }
+    if (shouldLog) {
+        LogAndMaybeResetLinkQuality(false);
+    }
+}
 
 static std::mutex g_puidMutex;
 static std::string g_localPuid;
@@ -510,6 +590,11 @@ static void SetLowLatency(SOCKET s) {
     int bufSz = 262144;
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufSz), sizeof(bufSz));
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&bufSz), sizeof(bufSz));
+    // Fast TCP keepalive (3s idle, 1s retry) for quick disconnect detection
+    setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&one), sizeof(one));
+    BridgeTcpKeepAlive ka{1, 3000, 1000};
+    DWORD bytesRet = 0;
+    WSAIoctl(s, SIO_KEEPALIVE_VALS, &ka, sizeof(ka), nullptr, 0, &bytesRet, nullptr, nullptr);
 }
 
 static void HostClientReaderThread(SOCKET cs) {
@@ -862,6 +947,40 @@ static void ClientLoopThread() {
             myPuid = g_localPuid;
         }
         if (!myPuid.empty()) SendHelloToSocket(s, myPuid);
+        ResetLinkMetrics();
+        if (g_qpcFreq.QuadPart == 0) QueryPerformanceFrequency(&g_qpcFreq);
+
+        auto alive = std::make_shared<std::atomic<bool>>(true);
+        auto lastRxTick = std::make_shared<std::atomic<ULONGLONG>>(GetTickCount64());
+
+        // 5s heartbeat PING + 12s dead-link watchdog
+        std::thread([s, alive, lastRxTick]() {
+            ULONGLONG lastPing = 0;
+            while (alive->load() && g_running.load()) {
+                Sleep(500);
+                if (!alive->load() || !g_running.load()) break;
+                ULONGLONG now = GetTickCount64();
+                if (now - lastRxTick->load() > 12000ULL) {
+                    BridgeLog("Heartbeat timeout (>12s), forcing reconnect...");
+                    shutdown(s, SD_BOTH);
+                    closesocket(s);
+                    break;
+                }
+                if (now - lastPing >= 5000ULL) {
+                    lastPing = now;
+                    LARGE_INTEGER qpc{};
+                    QueryPerformanceCounter(&qpc);
+                    WireHeader ping{};
+                    ping.magic = WIRE_MAGIC;
+                    ping.type = MSG_PING;
+                    ping.payloadLen = sizeof(qpc);
+                    if (!SendWireFrame(s, ping, &qpc)) {
+                        shutdown(s, SD_BOTH);
+                        break;
+                    }
+                }
+            }
+        }).detach();
 
         while (g_running.load()) {
             WireHeader hdr{};
@@ -873,12 +992,21 @@ static void ClientLoopThread() {
                 payload.resize(hdr.payloadLen);
                 if (!RecvAll(s, payload.data(), hdr.payloadLen)) break;
             }
+            lastRxTick->store(GetTickCount64());
 
             std::string sender = CopyFixedStr(hdr.senderPuid, sizeof(hdr.senderPuid));
             if (hdr.type == MSG_PING) {
                 WireHeader pong = hdr;
                 pong.type = MSG_PONG;
                 SendWireFrame(s, pong, payload.empty() ? nullptr : payload.data());
+            } else if (hdr.type == MSG_PONG) {
+                if (payload.size() == sizeof(LARGE_INTEGER) && g_qpcFreq.QuadPart > 0) {
+                    LARGE_INTEGER t0{}, t1{};
+                    memcpy(&t0, payload.data(), sizeof(t0));
+                    QueryPerformanceCounter(&t1);
+                    double ms = (static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0) / static_cast<double>(g_qpcFreq.QuadPart);
+                    RecordRttSample(ms);
+                }
             } else if (hdr.type == MSG_HELLO && !sender.empty()) {
                 RegisterRemotePeer(sender, "");
             } else if (hdr.type == MSG_PEER_LEFT && !sender.empty()) {
@@ -888,6 +1016,8 @@ static void ClientLoopThread() {
             }
         }
 
+        alive->store(false);
+        LogAndMaybeResetLinkQuality(true);
         BridgeLog("Client disconnected from Host %s:%u, retrying...", targetIp.c_str(), (unsigned)g_cfg.port);
         {
             std::lock_guard<std::mutex> lock(g_peerMutex);
@@ -1146,7 +1276,7 @@ static BOOL CALLBACK InitBridgeCallback(PINIT_ONCE, PVOID, PVOID*) {
 
     ResolveEosHelpers();
     int hooked = InstallEosIATHooks();
-    BridgeLog("Isaac LAN Bridge v1.0 ENABLED | role=%s port=%u host=%s fallbackEOS=%d | IAT hooked=%d/7",
+    BridgeLog("Isaac LAN Bridge v2.0 ENABLED | role=%s port=%u host=%s fallbackEOS=%d | IAT hooked=%d/7",
               g_cfg.isHost ? "host" : "client",
               (unsigned)g_cfg.port,
               g_cfg.hostAddress.c_str(),

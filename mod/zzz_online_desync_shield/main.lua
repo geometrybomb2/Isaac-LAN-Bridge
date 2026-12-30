@@ -1,4 +1,4 @@
--- Online Desync Shield v2.2
+-- Online Desync Shield v2.3
 -- Companion patch mod + Co-op Checkpoint Save & Restore for Repentance+ online co-op (Isaac-Online-Modded).
 -- Folder prefix "zzz_" ensures it loads after !!mod config menu, EID, russkiy_perevod, and stats-plus.
 -- Must be installed and enabled on ALL players' clients.
@@ -533,6 +533,8 @@ local MARK_DEFS = {
     { key = "satan",     name = "Satan",       stage = 10, stageType = 0 },
     { key = "blueBaby",  name = "???",         stage = 11, stageType = 1 },
     { key = "lamb",      name = "The Lamb",    stage = 11, stageType = 0 },
+    { key = "delirium",  name = "Delirium",    stage = 12, stageType = 0, isDelirium = true, maxTicks = 260 },
+    { key = "megaSatan", name = "Mega Satan",  stage = 11, stageType = 1, roomIdx = -7, maxTicks = 260 },
 }
 
 local function formatMarksSummary(killedMarks)
@@ -597,8 +599,17 @@ local STAGE_NAMES = {
     [10] = { [0] = "Sheol", [1] = "Cathedral" },
     [11] = { [0] = "Dark Room", [1] = "Chest" },
     [12] = { [0] = "The Void" },
-    [13] = { [0] = "Home" },
+    [13] = { [0] = "Home (Day)", [1] = "Home (Night)" },
 }
+
+local function formatStageLabel(stage, stageType, isAscent)
+    local row = STAGE_NAMES[stage]
+    local base = row and (row[stageType] or row[0]) or ("Stage " .. tostring(stage) .. "." .. tostring(stageType))
+    if isAscent and stage >= 1 and stage <= 6 then
+        return "Ascent: " .. base
+    end
+    return base
+end
 
 local function getStageName(stage, stageType)
     local row = STAGE_NAMES[stage]
@@ -666,6 +677,12 @@ local function computeCheckpointHash(cp)
             h = hashStep(h, p.twin.playerType or 0)
             h = hashStep(h, #(p.twin.passives or {}))
         end
+        if p.holyCardMantle == true then
+            h = hashStep(h, 313)
+        end
+        if (p.poopMana or 0) > 0 then
+            h = hashStep(h, p.poopMana)
+        end
     end
     if type(cp.runState) == "table" then
         h = hashStep(h, cp.runState.devilDeals or 0)
@@ -677,6 +694,9 @@ local function computeCheckpointHash(cp)
         end
         if cp.runState.ascent == true then
             h = hashStep(h, 888)
+        end
+        if cp.runState.strangeDoorOpen == true then
+            h = hashStep(h, 999)
         end
         if type(cp.runState.flags) == "table" then
             for _, f in ipairs(cp.runState.flags) do
@@ -713,6 +733,7 @@ local lastAutoSaveFrame = -9999
 local restoredPillMap = nil
 local runKilledMarks = {}
 local runMegaSatanOpened = false
+local runStrangeDoorOpened = false
 local markReplayState = nil
 local lastSavedFloorKey = nil
 local lastSavedCpFlat = nil
@@ -722,6 +743,136 @@ local currentFloorStage = 0
 local currentFloorHadTreasure = false
 local currentFloorVisitedTreasure = false
 local lastPreBossSaveKey = nil
+local homeBedroomSaved = false
+local tLazarusForms = {}
+
+-- Lookup table: Bag of Crafting pickup ID (1..29) -> { Variant, SubType } for vanilla Repentance+ spawn fallback
+local BAG_TO_PICKUP = {
+    [1]  = { 10, 1 },   -- Red Heart
+    [2]  = { 10, 3 },   -- Soul Heart
+    [3]  = { 10, 6 },   -- Black Heart
+    [4]  = { 10, 4 },   -- Eternal Heart
+    [5]  = { 10, 7 },   -- Gold Heart
+    [6]  = { 10, 11 },  -- Bone Heart
+    [7]  = { 10, 12 },  -- Rotten Heart
+    [8]  = { 20, 1 },   -- Penny
+    [9]  = { 20, 2 },   -- Nickel
+    [10] = { 20, 3 },   -- Dime
+    [11] = { 20, 5 },   -- Lucky Penny
+    [12] = { 30, 1 },   -- Key
+    [13] = { 30, 2 },   -- Golden Key
+    [14] = { 30, 4 },   -- Charged Key
+    [15] = { 40, 1 },   -- Bomb
+    [16] = { 40, 4 },   -- Golden Bomb
+    [17] = { 40, 7 },   -- Giga Bomb
+    [18] = { 90, 2 },   -- Micro Battery
+    [19] = { 90, 1 },   -- Lil' Battery
+    [20] = { 90, 3 },   -- Mega Battery
+    [21] = { 300, 1 },  -- Card
+    [22] = { 70, 1 },   -- Pill
+    [23] = { 300, 32 }, -- Rune
+    [24] = { 300, 49 }, -- Dice Shard
+    [25] = { 300, 78 }, -- Cracked Key
+    [26] = { 20, 7 },   -- Golden Penny
+    [27] = { 70, 14 },  -- Golden Pill
+    [28] = { 90, 4 },   -- Golden Battery
+    [29] = { 42, 0 },   -- Poop Nugget
+}
+
+local function pickupToBagId(variant, subType)
+    if variant == 10 then
+        if subType == 1 or subType == 2 or subType == 5 or subType == 9 then return 1
+        elseif subType == 3 or subType == 8 or subType == 10 then return 2
+        elseif subType == 6 then return 3
+        elseif subType == 4 then return 4
+        elseif subType == 7 then return 5
+        elseif subType == 11 then return 6
+        elseif subType == 12 then return 7 end
+    elseif variant == 20 then
+        if subType == 1 or subType == 4 then return 8
+        elseif subType == 2 then return 9
+        elseif subType == 3 then return 10
+        elseif subType == 5 then return 11
+        elseif subType == 7 then return 26 end
+    elseif variant == 30 then
+        if subType == 1 or subType == 3 then return 12
+        elseif subType == 2 then return 13
+        elseif subType == 4 then return 14 end
+    elseif variant == 40 then
+        if subType == 1 or subType == 2 then return 15
+        elseif subType == 4 then return 16
+        elseif subType == 7 then return 17 end
+    elseif variant == 90 then
+        if subType == 2 then return 18
+        elseif subType == 1 then return 19
+        elseif subType == 3 then return 20
+        elseif subType == 4 then return 28 end
+    elseif variant == 300 then
+        if subType == 49 then return 24
+        elseif subType == 78 then return 25
+        elseif (subType >= 32 and subType <= 41) or (subType >= 81 and subType <= 97) then return 23
+        else return 21 end
+    elseif variant == 70 then
+        if subType == 14 then return 27 else return 22 end
+    elseif variant == 42 then
+        return 29
+    end
+    return nil
+end
+
+local function isActiveDogmaOrBeastFight()
+    local ok, entities = pcall(function() return Isaac.GetRoomEntities() end)
+    if not ok or not entities then
+        return false
+    end
+    for _, e in ipairs(entities) do
+        if e.Type == 950 or e.Type == 951 then -- Dogma (950) / The Beast & Ultra Harbingers (951)
+            return true
+        end
+    end
+    return false
+end
+
+local function isSecondaryPlayer(p, hasJacob, hasTForgotten)
+    if not p then
+        return true
+    end
+    local okSub, isSub = pcall(function()
+        if type(p.IsSubPlayer) == "function" then
+            return p:IsSubPlayer()
+        end
+        return false
+    end)
+    if okSub and isSub then
+        return true
+    end
+    local pt = p:GetPlayerType()
+    if pt == 20 and hasJacob then return true end      -- Esau paired with Jacob
+    if pt == 40 and hasTForgotten then return true end -- T. Soul paired with T. Forgotten
+    return false
+end
+
+local function getPrimaryPlayers()
+    local g = Game()
+    local n = g:GetNumPlayers()
+    local hasJacob, hasTForgotten = false, false
+    for i = 0, n - 1 do
+        local p = Isaac.GetPlayer(i)
+        if p then
+            local pt = p:GetPlayerType()
+            if pt == 19 then hasJacob = true end
+            if pt == 35 then hasTForgotten = true end
+        end
+    end
+    local list = {}
+    for i = 0, n - 1 do
+        local p = Isaac.GetPlayer(i)
+        if p and not isSecondaryPlayer(p, hasJacob, hasTForgotten) then
+            table.insert(list, p)
+        end
+    end
+    return list
+end
 
 local function floorHasTreasureRoom(level)
     local okR, rooms = pcall(function() return level:GetRooms() end)
@@ -747,14 +898,21 @@ local function isFinalBossRoom(level, room)
     if rType == bossRushType then
         return true
     end
+    if stage == 12 then -- The Void: only the 2x2 Delirium arena
+        local shape2x2 = safeEnum(RoomShape, "ROOMSHAPE_2x2") or 8
+        if rType == bossType and room:GetRoomShape() == shape2x2 then
+            return true
+        end
+        return false
+    end
     if rType == bossType and stage >= LevelStage.STAGE4_2 then
         return true
     end
     if roomIdx == -7 then -- Mega Satan
         return true
     end
-    if stage == 13 then -- Home (Dogma / Beast)
-        return true
+    if stage == 13 then -- Home (only before Dogma spawns)
+        return not isActiveDogmaOrBeastFight()
     end
     return false
 end
@@ -874,11 +1032,99 @@ local function ensurePlayerExtras(idx1)
             prettyFlyPills = 0,
             touchedTransformItems = {},
             voidActives = {},
+            bagTracked = {},
         }
         playerRunExtras[idx1] = ex
     end
     return ex
 end
+
+local function snapshotQuickPlayerForm(p)
+    if not p then return nil end
+    local itemConfig = Isaac.GetItemConfig()
+    local maxColl = getMaxCollectibleId()
+    local actives = {}
+    for slot = 0, 2 do
+        local okA, aid = pcall(function() return p:GetActiveItem(slot) end)
+        if okA and aid and aid > 0 then
+            local okC, ch = pcall(function() return p:GetActiveCharge(slot) end)
+            local okB, bat = pcall(function() return p:GetBatteryCharge(slot) end)
+            table.insert(actives, { slot = slot, id = aid, charge = (okC and ch) or 0, battery = (okB and bat) or 0 })
+        end
+    end
+    local passives = {}
+    for id = 1, maxColl do
+        local cfg = itemConfig:GetCollectible(id)
+        if cfg and cfg.Type ~= ItemType.ITEM_ACTIVE then
+            local cnt = p:GetCollectibleNum(id, true)
+            if cnt and cnt > 0 then
+                table.insert(passives, { id = id, n = cnt })
+            end
+        end
+    end
+    return {
+        playerType = p:GetPlayerType(),
+        isFlippedForm = true,
+        actives = actives,
+        passives = passives,
+        trinkets = { p:GetTrinket(0) or 0, p:GetTrinket(1) or 0 },
+        smelted = {},
+        cards = { p:GetCard(0) or 0, p:GetCard(1) or 0 },
+        pills = { p:GetPill(0) or 0, p:GetPill(1) or 0 },
+        maxHearts = p:GetMaxHearts() or 0,
+        hearts = p:GetHearts() or 0,
+        boneHearts = p:GetBoneHearts() or 0,
+        soulHearts = p:GetSoulHearts() or 0,
+        blackMask = p:GetBlackHearts() or 0,
+        eternalHearts = p:GetEternalHearts() or 0,
+        rottenHearts = p:GetRottenHearts() or 0,
+        brokenHearts = p:GetBrokenHearts() or 0,
+    }
+end
+
+-- Vanilla Repentance+ T. Cain Bag of Crafting pickup tracker
+local function onPrePickupCollision(_, pickup, collider)
+    if not isMultiplayerRun() or isRestoringBuild or markReplayState or not pickup or not collider then
+        return nil
+    end
+    local player = collider:ToPlayer()
+    if not player or player:GetPlayerType() ~= 23 then
+        return nil
+    end
+    -- When player is swinging Bag of Crafting (item 710 is active or close pickup)
+    local bid = pickupToBagId(pickup.Variant, pickup.SubType)
+    if bid then
+        local idx = getPlayerIndexByEntity(player)
+        if idx ~= nil then
+            local ex = ensurePlayerExtras(idx + 1)
+            ex.bagTracked = ex.bagTracked or {}
+            if #ex.bagTracked >= 8 then
+                table.remove(ex.bagTracked, 1)
+            end
+            table.insert(ex.bagTracked, bid)
+        end
+    end
+    return nil
+end
+
+Shield:AddCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision)
+
+-- Track Flip (711) form switches for Tainted Lazarus (29 <-> 38)
+local function onUseFlip(_, _, _, player)
+    if not isMultiplayerRun() or isRestoringBuild or markReplayState or not player then
+        return
+    end
+    local pt = player:GetPlayerType()
+    if pt == 29 or pt == 38 then
+        local idx = getPlayerIndexByEntity(player)
+        if idx ~= nil then
+            tLazarusForms[idx + 1] = tLazarusForms[idx + 1] or {}
+            tLazarusForms[idx + 1][pt] = snapshotQuickPlayerForm(player)
+        end
+    end
+end
+
+Shield:AddCallback(ModCallbacks.MC_USE_ITEM, onUseFlip, 711)
 
 local function isTransformCollectible(itemConfig, id)
     if not itemConfig or not id or id <= 0 then
@@ -909,7 +1155,7 @@ end
 
 Shield:AddCallback(ModCallbacks.MC_USE_PILL, onUsePill)
 
--- Track transformation-tagged actives touched during the run (e.g., Bookworm / Guppy actives)
+-- Track transformation-tagged actives touched during the run + T. Lazarus active form cache
 local function onPostPEffectUpdate(_, player)
     if not isMultiplayerRun() or isRestoringBuild or markReplayState or not player then
         return
@@ -917,6 +1163,13 @@ local function onPostPEffectUpdate(_, player)
     local idx = getPlayerIndexByEntity(player)
     if idx == nil then
         return
+    end
+    local pt = player:GetPlayerType()
+    if pt == 29 or pt == 38 then
+        tLazarusForms[idx + 1] = tLazarusForms[idx + 1] or {}
+        if not tLazarusForms[idx + 1][pt] then
+            tLazarusForms[idx + 1][pt] = snapshotQuickPlayerForm(player)
+        end
     end
     local itemConfig = Isaac.GetItemConfig()
     local ex = nil
@@ -1104,12 +1357,90 @@ local function tryOpenMegaSatanDoor()
     return true
 end
 
-local function findBossRoomGridIndex()
+local function detectStrangeDoorOpened()
+    local g = Game()
+    local level = g:GetLevel()
+    if level:GetStage() == LevelStage.STAGE3_2 and level:GetCurrentRoomIndex() == level:GetStartingRoomIndex() then
+        local room = g:GetRoom()
+        local doorSlot = safeEnum(DoorSlot, "UP0") or 1
+        local okD, door = pcall(function() return room:GetDoor(doorSlot) end)
+        if okD and door then
+            local okOpen, isOpen = pcall(function() return door:IsOpen() end)
+            if okOpen and isOpen then
+                runStrangeDoorOpened = true
+            end
+        end
+    end
+end
+
+local function tryOpenStrangeDoor()
+    local g = Game()
+    local level = g:GetLevel()
+    if level:GetStage() ~= LevelStage.STAGE3_2 or level:GetCurrentRoomIndex() ~= level:GetStartingRoomIndex() then
+        return false
+    end
+    local room = g:GetRoom()
+    local doorSlot = safeEnum(DoorSlot, "UP0") or 1
+    local okD, door = pcall(function() return room:GetDoor(doorSlot) end)
+    if not (okD and door) then
+        return false
+    end
+    local okOpen, isOpen = pcall(function() return door:IsOpen() end)
+    if okOpen and isOpen then
+        return true
+    end
+    local p0 = Isaac.GetPlayer(0)
+    pcall(function()
+        door:TryUnlock(p0, true)
+        door:Open()
+    end)
+    log("Re-opened Strange Door on Depths II starting room")
+    return true
+end
+
+local function findBossRoomGridIndex(curMark)
     local okR, rooms = pcall(function() return Game():GetLevel():GetRooms() end)
     if not okR or not rooms then
         return nil
     end
     local bossType = safeEnum(RoomType, "ROOM_BOSS") or 5
+    local shape2x2 = safeEnum(RoomShape, "ROOMSHAPE_2x2") or 8
+
+    -- Delirium on The Void (12.0): strictly target the 2x2 boss arena
+    if curMark and curMark.isDelirium then
+        local fallbackIdx = nil
+        local bestArea = -1
+        for i = 0, rooms.Size - 1 do
+            local desc = rooms:Get(i)
+            if desc and desc.Data and desc.Data.Type == bossType then
+                if desc.Data.Shape == shape2x2 then
+                    return desc.SafeGridIndex
+                end
+                local area = (desc.Data.Width or 1) * (desc.Data.Height or 1)
+                if area > bestArea then
+                    bestArea = area
+                    fallbackIdx = desc.SafeGridIndex
+                end
+            end
+        end
+        return fallbackIdx
+    end
+
+    -- Mother on Corpse II (8.4): prefer arena subtype / negative grid index if present
+    if curMark and curMark.key == "mother" then
+        local fallbackIdx = nil
+        for i = 0, rooms.Size - 1 do
+            local desc = rooms:Get(i)
+            if desc and desc.Data and desc.Data.Type == bossType then
+                if desc.Data.Subtype == 88 or (desc.SafeGridIndex and desc.SafeGridIndex < 0) then
+                    return desc.SafeGridIndex
+                end
+                fallbackIdx = fallbackIdx or desc.SafeGridIndex
+            end
+        end
+        return fallbackIdx
+    end
+
     for i = 0, rooms.Size - 1 do
         local desc = rooms:Get(i)
         if desc and desc.Data and desc.Data.Type == bossType then
@@ -1121,6 +1452,7 @@ end
 
 local function captureCheckpoint(captureCleanStats)
     detectMegaSatanOpened()
+    detectStrangeDoorOpened()
     local g = Game()
     local level = g:GetLevel()
     local itemConfig = Isaac.GetItemConfig()
@@ -1176,7 +1508,7 @@ local function captureCheckpoint(captureCleanStats)
         version = CHECKPOINT_VERSION,
         stage = stage,
         stageType = stageType,
-        stageName = getStageName(stage, stageType),
+        stageName = formatStageLabel(stage, stageType, isAscent),
         greed = g:IsGreedMode(),
         numPlayers = numPlayers,
         killedMarks = killedCopy,
@@ -1187,6 +1519,7 @@ local function captureCheckpoint(captureCleanStats)
             lastNoHalfHpStage = (okLastNoHalf and lastNoHalfHpStage) or 0,
             angelChance = (okAngel and type(angelChance) == "number") and angelChance or 0,
             megaSatanDoorOpen = runMegaSatanOpened and true or false,
+            strangeDoorOpen = runStrangeDoorOpened and true or false,
             treasureRoomsSkipped = runTreasureRoomsSkipped,
             planetariumVisited = (okPlanet and planetVisited) and true or false,
             ascent = isAscent,
@@ -1323,7 +1656,7 @@ local function captureCheckpoint(captureCleanStats)
             table.insert(voidCopy, vid)
         end
 
-        -- Tainted Cain Bag of Crafting contents (up to 8 pickup IDs)
+        -- Tainted Cain Bag of Crafting contents (REPENTOGON direct API or vanilla pickup tracker)
         local bagOfCrafting = nil
         local okBag, rawBag = pcall(function()
             if type(p.GetBagOfCraftingContent) == "function" then
@@ -1341,6 +1674,46 @@ local function captureCheckpoint(captureCleanStats)
             if #cleanedBag > 0 then
                 bagOfCrafting = cleanedBag
             end
+        elseif p:GetPlayerType() == 23 and type(ex.bagTracked) == "table" and #ex.bagTracked > 0 then
+            local copyBag = {}
+            for _, pid in ipairs(ex.bagTracked) do
+                table.insert(copyBag, pid)
+            end
+            bagOfCrafting = copyBag
+        end
+
+        -- Tainted Lost (31) Holy Card mantle effect (Holy Mantle = collectible 313)
+        local pt = p:GetPlayerType()
+        local holyCardMantle = nil
+        if pt == 31 then
+            local okEff, hasMantle = pcall(function() return p:GetEffects():HasCollectibleEffect(313) end)
+            if okEff and hasMantle then
+                holyCardMantle = true
+            end
+        end
+
+        -- Tainted ??? (25) Poop Mana
+        local poopMana = nil
+        if pt == 25 then
+            local okPm, pm = pcall(function()
+                if type(p.GetPoopMana) == "function" then return p:GetPoopMana() end
+                return 0
+            end)
+            if okPm and type(pm) == "number" and pm > 0 then
+                poopMana = math.floor(pm)
+            end
+        end
+
+        -- Regular Forgotten (16/17) sub-player soul hearts snapshot
+        local subPlayerHearts = nil
+        if (pt == 16 or pt == 17) then
+            local okSp, sp = pcall(function() return p:GetSubPlayer() end)
+            if okSp and sp then
+                subPlayerHearts = {
+                    soulHearts = sp:GetSoulHearts() or 0,
+                    blackMask = sp:GetBlackHearts() or 0,
+                }
+            end
         end
 
         if captureCleanStats and not isTwin then
@@ -1355,7 +1728,7 @@ local function captureCheckpoint(captureCleanStats)
         end
 
         return {
-            playerType = p:GetPlayerType(),
+            playerType = pt,
             actives = actives,
             passives = passives,
             trinkets = { held0, held1 },
@@ -1389,6 +1762,10 @@ local function captureCheckpoint(captureCleanStats)
             touchedTransform = touchedTransform,
             voidActives = voidCopy,
             bagOfCrafting = bagOfCrafting,
+            holyCardMantle = holyCardMantle,
+            poopMana = poopMana,
+            subPlayerHearts = subPlayerHearts,
+            isLostGhost = (pt == 39) and true or nil,
             cleanStats = (not isTwin) and lastCleanFloorStats[exKey] or nil,
         }
     end
@@ -1412,6 +1789,14 @@ local function captureCheckpoint(captureCleanStats)
                     seenPlayerPtrs[twHash] = true
                     pData.twin = captureSinglePlayer(tw, tostring(i + 1) .. "_twin", true)
                 end
+            elseif pData.playerType == 29 or pData.playerType == 38 then
+                -- Vanilla Repentance+ T. Lazarus cache of the opposite Flip form
+                local otherPt = (pData.playerType == 29) and 38 or 29
+                tLazarusForms[i + 1] = tLazarusForms[i + 1] or {}
+                tLazarusForms[i + 1][pData.playerType] = snapshotQuickPlayerForm(p)
+                if tLazarusForms[i + 1][otherPt] then
+                    pData.twin = tLazarusForms[i + 1][otherPt]
+                end
             end
             table.insert(cp.players, pData)
         end
@@ -1423,6 +1808,10 @@ end
 
 local function saveCheckpointNow(showNotification, reason)
     if not json or not isMultiplayerRun() or pendingStageWarp or markReplayState or pendingFinalBuildApply then
+        return false
+    end
+    -- Protect Home checkpoint from being overwritten mid-Dogma / mid-Beast fight
+    if isActiveDogmaOrBeastFight() then
         return false
     end
     local g = Game()
@@ -1486,7 +1875,8 @@ local function canOfferRestore()
         return false
     end
     local g = Game()
-    if g:GetNumPlayers() ~= loadedCheckpoint.numPlayers then
+    local primaries = getPrimaryPlayers()
+    if #primaries ~= loadedCheckpoint.numPlayers and g:GetNumPlayers() ~= loadedCheckpoint.numPlayers then
         return false
     end
     local level = g:GetLevel()
@@ -1552,9 +1942,17 @@ local function restoreHearts(p, pd)
         p:AddEternalHearts(pd.eternalHearts)
     end
 
-    -- Safety net: never leave a player with 0 total HP
+    -- Safety net: never leave a player with 0 total HP (Keeper/T.Keeper use coin containers, NOT soul hearts!)
+    local pt = p:GetPlayerType()
+    local isKeeper = (pt == 14 or pt == 33)
+    local isTForgottenBody = (pt == 35)
     if ((p:GetHearts() or 0) + (p:GetSoulHearts() or 0) + (p:GetBoneHearts() or 0)) <= 0 then
-        p:AddSoulHearts(2)
+        if isKeeper then
+            if (p:GetMaxHearts() or 0) <= 0 then p:AddMaxHearts(2) end
+            p:AddHearts(2)
+        elseif not isTForgottenBody then
+            p:AddSoulHearts(2)
+        end
     end
 end
 
@@ -1660,9 +2058,37 @@ local function applyPlayersAndRunState(cp)
 
     isRestoringBuild = true
     local okRestore, errRestore = pcall(function()
-    for idx = 0, math.min(numPlayers, #cp.players) - 1 do
+    -- Smart 1-to-1 P1/P2 matching by playerType (handles swapped lobby order!), fallback by slot
+    local usedSaved = {}
+    local matchedSaved = {}
+    for idx = 0, numPlayers - 1 do
         local p = Isaac.GetPlayer(idx)
-        local pd = cp.players[idx + 1]
+        if p then
+            local pt = p:GetPlayerType()
+            for si = 1, #cp.players do
+                if not usedSaved[si] and cp.players[si].playerType == pt then
+                    matchedSaved[idx] = cp.players[si]
+                    usedSaved[si] = true
+                    break
+                end
+            end
+        end
+    end
+    for idx = 0, numPlayers - 1 do
+        if not matchedSaved[idx] then
+            for si = 1, #cp.players do
+                if not usedSaved[si] then
+                    matchedSaved[idx] = cp.players[si]
+                    usedSaved[si] = true
+                    break
+                end
+            end
+        end
+    end
+
+    for idx = 0, numPlayers - 1 do
+        local p = Isaac.GetPlayer(idx)
+        local pd = matchedSaved[idx]
         if p and pd then
             restoredStatDeltas[idx + 1] = nil
             local ex = {
@@ -1849,13 +2275,29 @@ local function applyPlayersAndRunState(cp)
                 end
             end
 
-            -- 5b. Restore Tainted Cain Bag of Crafting contents
+            -- 5b. Restore Tainted Cain Bag of Crafting contents (REPENTOGON direct API or vanilla spawn at feet)
             if type(pd.bagOfCrafting) == "table" and #pd.bagOfCrafting > 0 then
-                pcall(function()
+                local usedDirect = false
+                local okDir, _ = pcall(function()
                     if type(p.SetBagOfCraftingContent) == "function" then
                         p:SetBagOfCraftingContent(pd.bagOfCrafting)
+                        usedDirect = true
                     end
                 end)
+                if not (okDir and usedDirect) then
+                    for bIdx, bid in ipairs(pd.bagOfCrafting) do
+                        local spec = BAG_TO_PICKUP[math.floor(tonumber(bid) or 0)]
+                        if spec then
+                            local angle = (bIdx - 1) * (math.pi * 2 / math.max(1, #pd.bagOfCrafting))
+                            local off = Vector(math.cos(angle) * 28, math.sin(angle) * 28)
+                            pcall(function()
+                                local sp = Isaac.Spawn(5, spec[1], spec[2], p.Position + off, Vector.Zero, nil)
+                                if sp then existingPickups[GetPtrHash(sp)] = true end
+                            end)
+                        end
+                    end
+                    log("Spawned " .. tostring(#pd.bagOfCrafting) .. " Bag of Crafting pickups at T. Cain's feet (vanilla fallback)")
+                end
             end
 
             -- 6. Restore resources
@@ -1870,6 +2312,35 @@ local function applyPlayersAndRunState(cp)
 
             -- 7. Restore exact hearts last
             pcall(restoreHearts, p, pd)
+
+            -- 7a. Tainted Lost (31) Holy Card Mantle + Tainted ??? (25) Poop Mana + Forgotten sub-player soul hearts
+            if pd.holyCardMantle == true and p:GetPlayerType() == 31 then
+                pcall(function()
+                    if not p:GetEffects():HasCollectibleEffect(313) then
+                        p:UseCard(51, pillFlags)
+                    end
+                end)
+            end
+            if type(pd.poopMana) == "number" and pd.poopMana > 0 and p:GetPlayerType() == 25 then
+                pcall(function()
+                    if type(p.AddPoopMana) == "function" and type(p.GetPoopMana) == "function" then
+                        local deltaPm = pd.poopMana - (p:GetPoopMana() or 0)
+                        if deltaPm ~= 0 then p:AddPoopMana(deltaPm) end
+                    end
+                end)
+            end
+            if type(pd.subPlayerHearts) == "table" then
+                pcall(function()
+                    local sp = p:GetSubPlayer()
+                    if sp then
+                        restoreHearts(sp, {
+                            maxHearts = 0, hearts = 0, boneHearts = 0,
+                            soulHearts = pd.subPlayerHearts.soulHearts or 0,
+                            blackMask = pd.subPlayerHearts.blackMask or 0,
+                        })
+                    end
+                end)
+            end
 
             -- 7b. Restore Bethany / T.Bethany soul & blood charges + wisps, clots, abyss locusts
             if type(pd.soulCharge) == "number" then
@@ -1967,71 +2438,87 @@ local function applyPlayersAndRunState(cp)
                 p:EvaluateItems()
             end
 
-            -- 9. Restore twin / flipped form (T. Lazarus / Jacob & Esau) if saved
+            -- 9. Restore twin / flipped form (T. Lazarus auto-Flip or Jacob & Esau) if saved
             if type(pd.twin) == "table" then
-                local tw = getOtherTwinPlayer(p)
                 local td = pd.twin
+                local tw = getOtherTwinPlayer(p)
+                local function applyTwinData(targetP, dataObj)
+                    if type(dataObj.passives) == "table" then
+                        for _, item in ipairs(dataObj.passives) do
+                            local curCnt = targetP:GetCollectibleNum(item.id, true) or 0
+                            for _ = 1, ((item.n or 0) - curCnt) do
+                                pcall(function() targetP:AddCollectible(item.id, 0, false) end)
+                            end
+                            pcall(function() itemPool:RemoveCollectible(item.id) end)
+                        end
+                    end
+                    if type(dataObj.actives) == "table" then
+                        for _, act in ipairs(dataObj.actives) do
+                            local slot = act.slot or 0
+                            local curA = targetP:GetActiveItem(slot) or 0
+                            if curA ~= act.id then
+                                pcall(function() targetP:AddCollectible(act.id, act.charge or 0, false, slot) end)
+                            end
+                            pcall(function() targetP:SetActiveCharge((act.charge or 0) + (act.battery or 0), slot) end)
+                            pcall(function() itemPool:RemoveCollectible(act.id) end)
+                        end
+                    end
+                    if type(dataObj.trinkets) == "table" then
+                        for slot = 0, 1 do
+                            local curT = targetP:GetTrinket(slot) or 0
+                            if curT > 0 then pcall(function() targetP:TryRemoveTrinket(curT) end) end
+                        end
+                        for _, t in ipairs(dataObj.trinkets) do
+                            if t and t > 0 then
+                                pcall(function() targetP:AddTrinket(t, false) end)
+                                pcall(function() itemPool:RemoveTrinket(t) end)
+                            end
+                        end
+                    end
+                    if smelterId and type(dataObj.smelted) == "table" then
+                        for _, st in ipairs(dataObj.smelted) do
+                            if st and st > 0 then
+                                pcall(function()
+                                    targetP:AddTrinket(st, false)
+                                    targetP:UseActiveItem(smelterId, useFlags)
+                                    itemPool:RemoveTrinket(st)
+                                end)
+                            end
+                        end
+                    end
+                    if type(dataObj.cards) == "table" then
+                        for slot = 0, 1 do
+                            local cid = dataObj.cards[slot + 1] or 0
+                            if cid > 0 then pcall(function() targetP:SetCard(slot, cid) end) end
+                        end
+                    end
+                    if type(dataObj.pills) == "table" then
+                        for slot = 0, 1 do
+                            local pid = dataObj.pills[slot + 1] or 0
+                            if pid > 0 then pcall(function() targetP:SetPill(slot, pid) end) end
+                        end
+                    end
+                    pcall(restoreHearts, targetP, dataObj)
+                    targetP:AddCacheFlags(CacheFlag.CACHE_ALL)
+                    targetP:EvaluateItems()
+                end
+
                 if tw then
+                    pcall(applyTwinData, tw, td)
+                elseif td.isFlippedForm == true and (p:GetPlayerType() == 29 or p:GetPlayerType() == 38) then
+                    -- Vanilla Repentance+ T. Lazarus auto-Flip: preserve Flip charge, flip, apply dead/alive form, flip back if needed
+                    local savedFlipCh = 0
+                    pcall(function() savedFlipCh = p:GetActiveCharge(2) or 0 end)
+                    local origTargetPt = pd.playerType or p:GetPlayerType()
                     pcall(function()
-                        if type(td.passives) == "table" then
-                            for _, item in ipairs(td.passives) do
-                                local curCnt = tw:GetCollectibleNum(item.id, true) or 0
-                                for _ = 1, ((item.n or 0) - curCnt) do
-                                    pcall(function() tw:AddCollectible(item.id, 0, false) end)
-                                end
-                                pcall(function() itemPool:RemoveCollectible(item.id) end)
-                            end
+                        p:UseActiveItem(711, useFlags)
+                        applyTwinData(p, td)
+                        if p:GetPlayerType() ~= origTargetPt then
+                            p:UseActiveItem(711, useFlags)
                         end
-                        if type(td.actives) == "table" then
-                            for _, act in ipairs(td.actives) do
-                                local slot = act.slot or 0
-                                local curA = tw:GetActiveItem(slot) or 0
-                                if curA ~= act.id then
-                                    pcall(function() tw:AddCollectible(act.id, act.charge or 0, false, slot) end)
-                                end
-                                pcall(function() tw:SetActiveCharge((act.charge or 0) + (act.battery or 0), slot) end)
-                                pcall(function() itemPool:RemoveCollectible(act.id) end)
-                            end
-                        end
-                        if type(td.trinkets) == "table" then
-                            for slot = 0, 1 do
-                                local curT = tw:GetTrinket(slot) or 0
-                                if curT > 0 then pcall(function() tw:TryRemoveTrinket(curT) end) end
-                            end
-                            for _, t in ipairs(td.trinkets) do
-                                if t and t > 0 then
-                                    pcall(function() tw:AddTrinket(t, false) end)
-                                    pcall(function() itemPool:RemoveTrinket(t) end)
-                                end
-                            end
-                        end
-                        if smelterId and type(td.smelted) == "table" then
-                            for _, st in ipairs(td.smelted) do
-                                if st and st > 0 then
-                                    pcall(function()
-                                        tw:AddTrinket(st, false)
-                                        tw:UseActiveItem(smelterId, useFlags)
-                                        itemPool:RemoveTrinket(st)
-                                    end)
-                                end
-                            end
-                        end
-                        if type(td.cards) == "table" then
-                            for slot = 0, 1 do
-                                local cid = td.cards[slot + 1] or 0
-                                if cid > 0 then pcall(function() tw:SetCard(slot, cid) end) end
-                            end
-                        end
-                        if type(td.pills) == "table" then
-                            for slot = 0, 1 do
-                                local pid = td.pills[slot + 1] or 0
-                                if pid > 0 then pcall(function() tw:SetPill(slot, pid) end) end
-                            end
-                        end
-                        pcall(restoreHearts, tw, td)
-                        tw:AddCacheFlags(CacheFlag.CACHE_ALL)
-                        tw:EvaluateItems()
+                        p:SetActiveCharge(savedFlipCh, 2)
                     end)
+                    log("Restored T. Lazarus flipped form via vanilla auto-Flip")
                 end
             end
         end
@@ -2060,12 +2547,16 @@ local function applyPlayersAndRunState(cp)
         end
     end
     runMegaSatanOpened = (type(cp.runState) == "table" and cp.runState.megaSatanDoorOpen == true) or false
+    runStrangeDoorOpened = (type(cp.runState) == "table" and cp.runState.strangeDoorOpen == true) or false
 
     -- Restore deal state & pill pool/identification
     pcall(applyRunAndPillState, cp)
     lastSavedHash = cp.hash
 
-    -- Open Mega Satan door on Chest / Dark Room if previously unlocked
+    -- Open Mega Satan door / Strange Door if previously unlocked
+    if runStrangeDoorOpened then
+        tryOpenStrangeDoor()
+    end
     local shouldOpenMega = runMegaSatanOpened
     if not shouldOpenMega and type(cp.runState) == "table" and type(cp.runState.flags) == "table" then
         local uriel, gabriel = false, false
@@ -2124,15 +2615,17 @@ local function startRestoreSequence(cp)
         return
     end
 
-    -- No boss marks to replay: standard v1.3 build + floor restore
+    -- No boss marks to replay: standard build + floor restore (including Ascent Basement I!)
     applyPlayersAndRunState(cp)
     local level = g:GetLevel()
-    if cp.stage > LevelStage.STAGE1_1 or cp.stageType ~= level:GetStageType() then
+    local isAscentWarp = (type(cp.runState) == "table" and cp.runState.ascent == true)
+    if cp.stage > LevelStage.STAGE1_1 or cp.stageType ~= level:GetStageType() or isAscentWarp then
         pendingPostWarpRunState = cp
         pendingStageWarp = {
             stage = cp.stage,
             stageType = cp.stageType,
             stageName = cp.stageName,
+            ascent = isAscentWarp,
             targetFrame = frame + 10,
         }
         showToast("Build restored! Warping to " .. cp.stageName .. "...", 120, 0.45, 1.0, 0.85)
@@ -2163,6 +2656,10 @@ local function onPostNpcDeath(_, npc)
         recorded = "blueBaby"
     elseif npc.Type == 273 and stage == LevelStage.STAGE6 then
         recorded = "lamb"
+    elseif npc.Type == 412 and stage == 12 then
+        recorded = "delirium"
+    elseif npc.Type == 275 and stage == LevelStage.STAGE6 then
+        recorded = "megaSatan"
     end
 
     if recorded and not runKilledMarks[recorded] then
@@ -2251,6 +2748,10 @@ local function onPostNewRoom()
     if runMegaSatanOpened and level:GetStage() == LevelStage.STAGE6 and level:GetCurrentRoomIndex() == level:GetStartingRoomIndex() then
         tryOpenMegaSatanDoor()
     end
+    detectStrangeDoorOpened()
+    if runStrangeDoorOpened and level:GetStage() == LevelStage.STAGE3_2 and level:GetCurrentRoomIndex() == level:GetStartingRoomIndex() then
+        tryOpenStrangeDoor()
+    end
 
     if isMultiplayerRun() and not markReplayState then
         if room:GetType() == (safeEnum(RoomType, "ROOM_TREASURE") or 4) then
@@ -2259,10 +2760,16 @@ local function onPostNewRoom()
         logLiveSyncHash("new_room")
     end
 
-    -- Silent auto-save directly upon entering a final boss room (no green toast)
+    -- Silent auto-save directly upon entering a final boss room (or Home bedroom before Dogma)
     if isMultiplayerRun() and hasLeftStartRoom and not pendingStageWarp and not pendingPostWarpRunState then
-        if isFinalBossRoom(level, room) then
-            local bKey = tostring(level:GetStage()) .. ":" .. tostring(level:GetCurrentRoomIndex())
+        local st = level:GetStage()
+        if st == 13 then
+            if not homeBedroomSaved and not isActiveDogmaOrBeastFight() then
+                homeBedroomSaved = true
+                saveCheckpointNow(false, "home_safe")
+            end
+        elseif isFinalBossRoom(level, room) then
+            local bKey = tostring(st) .. ":" .. tostring(level:GetCurrentRoomIndex())
             if bKey ~= lastPreBossSaveKey then
                 lastPreBossSaveKey = bKey
                 saveCheckpointNow(false, "pre_final_boss")
@@ -2303,7 +2810,7 @@ local function onPostUpdate()
             log(string.format("Mark replay (%d/%d): warping to %s (%d.%d)", st.index, st.total, cur.name, cur.stage, cur.stageType))
             return
         elseif st.phase == "enter_boss" and frame >= st.phaseFrame then
-            local bossIdx = (cur and cur.roomIdx ~= nil) and cur.roomIdx or findBossRoomGridIndex()
+            local bossIdx = (cur and cur.roomIdx ~= nil) and cur.roomIdx or findBossRoomGridIndex(cur)
             if bossIdx == nil then
                 log("Mark replay: boss room not found, skipping " .. tostring(cur and cur.name))
                 st.index = st.index + 1
@@ -2316,12 +2823,30 @@ local function onPostUpdate()
             st.clearTicks = 0
             st.bossRushStarted = false
             st.bossRushTempItem = nil
+            st.motherSpawnedFallback = false
             g:ChangeRoom(bossIdx)
             return
         elseif st.phase == "kill_boss" then
             local friendlyFlag = safeEnum(EntityFlag, "FLAG_FRIENDLY") or (1 << 20)
             local entities = Isaac.GetRoomEntities()
             local isBossRush = (cur and cur.key == "bossRush")
+            -- Corpse II fallback: if pre-Mother meat-hole room has no NPCs after 10 frames, spawn Mother to register mark
+            if cur and cur.key == "mother" and not st.motherSpawnedFallback and frame >= st.enterFrame + 10 then
+                local hasHostileNpc = false
+                for _, e in ipairs(entities) do
+                    local npc = e:ToNPC()
+                    if npc and not npc:IsDead() and not npc:HasEntityFlags(friendlyFlag) then
+                        hasHostileNpc = true
+                        break
+                    end
+                end
+                if not hasHostileNpc then
+                    st.motherSpawnedFallback = true
+                    pcall(function() Isaac.Spawn(912, 10, 0, g:GetRoom():GetCenterPos(), Vector.Zero, nil) end)
+                    log("Mark replay: spawned Mother fallback in Corpse II arena")
+                    entities = Isaac.GetRoomEntities()
+                end
+            end
             if isBossRush and not st.bossRushStarted and frame >= st.enterFrame + 4 then
                 local p0 = Isaac.GetPlayer(0)
                 for _, e in ipairs(entities) do
@@ -2335,8 +2860,8 @@ local function onPostUpdate()
                 end
             end
             for _, e in ipairs(entities) do
-                -- Prevent accidentally touching the ending chest mid-replay
-                if e.Type == 5 and e.Variant == 340 then
+                -- Prevent accidentally touching the ending chest (5.340) or Void portal (1000.161) mid-replay
+                if (e.Type == 5 and e.Variant == 340) or (e.Type == 1000 and e.Variant == 161) then
                     e:Remove()
                 elseif frame >= st.enterFrame + 4 and (frame - st.enterFrame) % 3 == 0 then
                     local npc = e:ToNPC()
@@ -2402,14 +2927,24 @@ local function onPostUpdate()
         return
     end
 
-    -- Execute delayed stage warp after restoring a build
+    -- Execute delayed stage warp after restoring a build (sets Ascent flags before warp if needed)
     if pendingStageWarp and frame >= pendingStageWarp.targetFrame then
         local warp = pendingStageWarp
         pendingStageWarp = nil
         hasLeftStartRoom = true
+        if warp.ascent then
+            pcall(function()
+                g:SetStateFlag(safeEnum(GameStateFlag, "STATE_BACKWARDS_PATH_INIT") or 48, true)
+                g:SetStateFlag(safeEnum(GameStateFlag, "STATE_BACKWARDS_PATH") or 49, true)
+            end)
+        end
         local level = g:GetLevel()
         level:SetStage(warp.stage, warp.stageType)
-        g:StartStageTransition(true, 1, Isaac.GetPlayer(0))
+        local trType = (warp.ascent and warp.stage <= 6) and 3 or 1
+        local okT = pcall(function() g:StartStageTransition(true, trType, Isaac.GetPlayer(0)) end)
+        if not okT then
+            g:StartStageTransition(true, 1, Isaac.GetPlayer(0))
+        end
         return
     end
 
@@ -2455,16 +2990,11 @@ local function onPostUpdate()
         lastRoomWasCleared = isClearNow
     end
 
-    -- Synchronous restore zone check (ALL players must stand in top-left corner for 2s)
+    -- Synchronous restore zone check (ONLY primary players; ignores Esau/T.Soul sub-players!)
     if canOfferRestore() then
-        local numPlayers = g:GetNumPlayers()
-        local allInside = true
-        for i = 0, numPlayers - 1 do
-            local p = Isaac.GetPlayer(i)
-            if not p then
-                allInside = false
-                break
-            end
+        local primaries = getPrimaryPlayers()
+        local allInside = (#primaries > 0)
+        for _, p in ipairs(primaries) do
             local pos = p.Position
             if pos.X < RESTORE_ZONE.minX or pos.X > RESTORE_ZONE.maxX
                 or pos.Y < RESTORE_ZONE.minY or pos.Y > RESTORE_ZONE.maxY then
@@ -2515,6 +3045,7 @@ local function onPostGameStarted(_, isContinued)
     restoredPillMap = nil
     runKilledMarks = {}
     runMegaSatanOpened = false
+    runStrangeDoorOpened = false
     markReplayState = nil
     lastSavedFloorKey = nil
     lastSavedCpFlat = nil
@@ -2524,6 +3055,8 @@ local function onPostGameStarted(_, isContinued)
     currentFloorHadTreasure = floorHasTreasureRoom(Game():GetLevel())
     currentFloorVisitedTreasure = false
     lastPreBossSaveKey = nil
+    homeBedroomSaved = false
+    tLazarusForms = {}
     playerRunExtras = {}
     restoredStatDeltas = {}
     lastCleanFloorStats = {}
@@ -2583,7 +3116,7 @@ local function onPostRender()
             seedStr = s
         end
         local banner = string.format(
-            "[DesyncShield v2.2] Seed:%s | Stats+:%s/%s MCM:%s EID:%s CKPT:%s",
+            "[DesyncShield v2.3] Seed:%s | Stats+:%s/%s MCM:%s EID:%s CKPT:%s",
             seedStr, STATUS.statsTearCap, STATUS.statsSpawn, STATUS.mcm, STATUS.eid, STATUS.ckpt
         )
         local alpha = 1.0
@@ -2682,6 +3215,6 @@ local ok4, err4 = pcall(patchEID)
 if not ok4 then log("EID patch error: " .. tostring(err4)) end
 
 log(string.format(
-    "Loaded v2.2 | StatsCap=%s StatsSpawn=%s MCM=%s EID=%s RNG=%s CKPT=%s",
+    "Loaded v2.3 | StatsCap=%s StatsSpawn=%s MCM=%s EID=%s RNG=%s CKPT=%s",
     STATUS.statsTearCap, STATUS.statsSpawn, STATUS.mcm, STATUS.eid, STATUS.rng, STATUS.ckpt
 ))

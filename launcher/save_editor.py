@@ -89,14 +89,19 @@ def load_isaac_font() -> str:
 
 
 POSTIT_MARKS: list[tuple[str, str, int, int]] = [
+    # Row 0 (3): Heart, Isaac, Satan
     ("momsHeart", "Heart", 0, 0),
     ("isaac", "Isaac", 1, 0),
     ("satan", "Satan", 2, 0),
+    # Row 1 (4): Rush, ???, Lamb, Hush
     ("bossRush", "Rush", 0, 1),
     ("blueBaby", "???", 1, 1),
     ("lamb", "Lamb", 2, 1),
-    ("hush", "Hush", 0, 2),
-    ("mother", "Mother", 2, 2),
+    ("hush", "Hush", 3, 1),
+    # Row 2 (3): Mother, Delirium, M.Satan
+    ("mother", "Mother", 0, 2),
+    ("delirium", "Delir.", 1, 2),
+    ("megaSatan", "M.Satan", 2, 2),
 ]
 
 PLAYER_DROPDOWN_ITEMS = [f"{pid}: {name}" for pid, name in sorted(PLAYER_TYPE_NAMES.items())]
@@ -1176,10 +1181,15 @@ class SaveEditorView(ctk.CTkFrame):
         else:
             c.create_rectangle(10, 6, 246, 176, fill=STICKY_BG, outline=LINE_MED, width=1)
         km = (self.cp.get("killedMarks") or {}) if self.cp else {}
-        cell_w, cell_h, start_x, start_y = 59, 41, 40, 40
+        row_counts = {0: 3, 1: 4, 2: 3}
+        cell_h, start_y = 40, 40
         for key, label, col, row in POSTIT_MARKS:
+            rc = row_counts.get(row, 3)
+            cell_w = 56 if rc == 3 else 46
+            row_total = rc * cell_w
+            start_x = 128 - (row_total / 2.0) + 1
             x0, y0 = start_x + col * cell_w, start_y + row * cell_h
-            x1, y1 = x0 + cell_w - 5, y0 + cell_h - 4
+            x1, y1 = x0 + cell_w - 4, y0 + cell_h - 4
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             active = bool(km.get(key))
             if active:
@@ -1187,7 +1197,7 @@ class SaveEditorView(ctk.CTkFrame):
             im = self._mark_icons.get((key, active))
             if im:
                 c.create_image(cx, cy - 5, image=im)
-            c.create_text(cx, cy + 12, text=label, fill=BLOOD_RED if active else "#7f7164", font=(FONT_ISAAC, 8))
+            c.create_text(cx, cy + 12, text=label, fill=BLOOD_RED if active else "#7f7164", font=(FONT_ISAAC, 7))
             self._mark_hitboxes.append((key, x0, y0, x1, y1))
 
     def _on_postit_click(self, event):

@@ -73,6 +73,8 @@ MARK_LABELS: list[tuple[str, str]] = [
     ("satan", "Satan"),
     ("blueBaby", "???"),
     ("lamb", "The Lamb"),
+    ("delirium", "Delirium"),
+    ("megaSatan", "Mega Satan"),
 ]
 
 # Точная копия STAGE_NAMES из main.lua
@@ -121,7 +123,8 @@ STAGE_LIST: list[tuple[int, int, str]] = [
     (11, 0, "Dark Room"),
     (11, 1, "Chest"),
     (12, 0, "The Void"),
-    (13, 0, "Home"),
+    (13, 0, "Home (Day)"),
+    (13, 1, "Home (Night)"),
 ]
 
 TRINKET_GOLDEN_FLAG = 32768
@@ -214,6 +217,10 @@ def compute_checkpoint_hash(cp: dict) -> str:
         if isinstance(twin, dict):
             h = _hash_step(h, twin.get("playerType", 0))
             h = _hash_step(h, len(twin.get("passives") or []))
+        if p.get("holyCardMantle") is True:
+            h = _hash_step(h, 313)
+        if (p.get("poopMana") or 0) > 0:
+            h = _hash_step(h, p["poopMana"])
     rs = cp.get("runState")
     if isinstance(rs, dict):
         h = _hash_step(h, rs.get("devilDeals", 0))
@@ -223,6 +230,8 @@ def compute_checkpoint_hash(cp: dict) -> str:
             h = _hash_step(h, rs["treasureRoomsSkipped"])
         if rs.get("ascent") is True:
             h = _hash_step(h, 888)
+        if rs.get("strangeDoorOpen") is True:
+            h = _hash_step(h, 999)
         for f in rs.get("flags") or []:
             if isinstance(f, dict) and f.get("id") in (5, 6):
                 h = _hash_step(h, 1 if f.get("v") else 0)

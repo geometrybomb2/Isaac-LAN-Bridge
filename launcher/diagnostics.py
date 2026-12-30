@@ -26,6 +26,10 @@ _RE_NET_WARN = re.compile(
     r"(fallback|eos|timeout|disconnect|failed|error|reset|refused|10054|10061|10060)",
     re.IGNORECASE,
 )
+_RE_LINK_Q = re.compile(
+    r"LinkQuality:\s*rtt_avg=([\d.]+)ms\s+rtt_max=([\d.]+)ms\s+jitter=([\d.]+)ms\s+samples=(\d+)\s+"
+    r"tx_lan=(\d+)\s+rx_lan=(\d+)\s+tx_eos=(\d+)\s+rx_eos=(\d+)"
+)
 
 
 def find_isaac_log() -> Path | None:
@@ -123,10 +127,29 @@ def analyze_local_logs(isaac_dir: Path | None) -> dict:
     bridge_events: list[str] = []
     bridge_warnings: list[str] = []
     bridge_tail: list[str] = []
+    link_quality: dict | None = None
     if bridge_log:
         blines = [ln.strip() for ln in _read_tail_lines(bridge_log, max_bytes=256_000) if ln.strip()]
         bridge_tail = blines[-8:]
         for ln in blines:
+            m_lq = _RE_LINK_Q.search(ln)
+            if m_lq:
+                tx_l, rx_l = int(m_lq.group(5)), int(m_lq.group(6))
+                tx_e, rx_e = int(m_lq.group(7)), int(m_lq.group(8))
+                total_pkts = tx_l + rx_l + tx_e + rx_e
+                lan_pct = (100.0 * (tx_l + rx_l) / total_pkts) if total_pkts > 0 else 0.0
+                link_quality = {
+                    "rttAvgMs": float(m_lq.group(1)),
+                    "rttMaxMs": float(m_lq.group(2)),
+                    "jitterMs": float(m_lq.group(3)),
+                    "samples": int(m_lq.group(4)),
+                    "txLan": tx_l,
+                    "rxLan": rx_l,
+                    "txEos": tx_e,
+                    "rxEos": rx_e,
+                    "lanPct": lan_pct,
+                }
+                continue
             if _RE_NET_WARN.search(ln):
                 bridge_warnings.append(ln[:180])
             elif any(k in ln.lower() for k in ("mode", "role", "host", "client", "connected", "listening", "peer")):
@@ -175,7 +198,7 @@ def analyze_local_logs(isaac_dir: Path | None) -> dict:
         for s in sync_lines:
             parts.append(f"  • {s}")
     else:
-        parts.append("  Пока нет записей (появятся после запуска забега с Desync Shield v2.2).")
+        parts.append("  Пока нет записей (появятся после запуска забега с Desync Shield v2.3).")
     parts.append("")
 
     parts.append(f"── 4. ПОСЛЕДНИЕ ЧЕКПОИНТЫ ({len(ckpt_lines)}) ──")
@@ -189,6 +212,13 @@ def analyze_local_logs(isaac_dir: Path | None) -> dict:
     parts.append("── 5. LAN-МОСТ (isaac_lan_bridge.log) ──")
     if bridge_log:
         parts.append(f"Файл: {bridge_log}")
+        if link_quality:
+            parts.append(
+                f"Качество LAN-связи: ср. пинг {link_quality['rttAvgMs']:.1f} мс | "
+                f"макс. {link_quality['rttMaxMs']:.1f} мс | джиттер {link_quality['jitterMs']:.1f} мс | "
+                f"через LAN {link_quality['lanPct']:.0f}% "
+                f"(LAN {link_quality['txLan'] + link_quality['rxLan']} / EOS {link_quality['txEos'] + link_quality['rxEos']})"
+            )
         if bridge_warnings:
             parts.append(f"Предупреждения / EOS / обрывы ({len(bridge_warnings)}):")
             for w in bridge_warnings:
@@ -197,7 +227,7 @@ def analyze_local_logs(isaac_dir: Path | None) -> dict:
             parts.append("События подключения:")
             for ev in bridge_events:
                 parts.append(f"  • {ev}")
-        if not bridge_warnings and not bridge_events and bridge_tail:
+        if not bridge_warnings and not bridge_events and not link_quality and bridge_tail:
             parts.append("Последние строки:")
             for ln in bridge_tail:
                 parts.append(f"  • {ln[:180]}")
@@ -215,5 +245,6 @@ def analyze_local_logs(isaac_dir: Path | None) -> dict:
         "sync_lines": sync_lines,
         "ckpt_lines": ckpt_lines,
         "bridge_warnings": bridge_warnings,
+        "link_quality": link_quality,
         "report_text": "\n".join(parts),
     }

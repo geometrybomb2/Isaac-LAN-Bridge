@@ -20,4 +20,5 @@ tools/
 *.dat
 *.log
 *.ini
-README_ДРУГУ.txt
+/README_ДРУГУ.txt
+!docs/README_ДРУГУ.txt

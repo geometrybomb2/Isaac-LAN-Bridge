@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Isaac LAN Bridge v2.4 — Скетчбук-меню The Binding of Isaac
-- Воздушный рваный пергаментный фон без тяжёлых вложенных рамок.
-- Живой баннер текущего забега с реальными портретами персонажей и мини-марками боссов.
-- Чёрные сердца + живой пиксельный HUD сердец в редакторе сейва.
-- Исправлено перекрытие нижних кнопок на вкладке «▶ СЕТЬ И МОД».
+Isaac LAN Bridge v3.0 — Скетчбук-меню The Binding of Isaac
+- Полная поддержка 17 Tainted-персонажей + Jacob & Esau / Forgotten (без REPENTOGON).
+- Фиксы боссов Delirium / Mother / Mega Satan + полный путь до The Beast (Ascent / Home).
+- 10-марковый Post-it стикер, LAN LinkQuality-телеметрия, тихое автообновление с SHA-256.
 - 4 вкладки: «▶ КООП И СТАРТ», «▶ РЕДАКТОР СЕЙВА», «▶ ИСТОРИЯ», «▶ СЕТЬ И МОД».
 """
 
@@ -19,6 +18,7 @@ import re
 import shutil
 import socket
 import sys
+import tempfile
 import threading
 import tkinter as tk
 import webbrowser
@@ -84,13 +84,18 @@ from sync_protocol import (  # noqa: E402
 )
 
 from ui_widgets import SketchButton  # noqa: E402
+from updater import (  # noqa: E402
+    apply_exe_self_update,
+    check_latest_release,
+    download_and_verify_update,
+)
 
 # Регистрируем шрифт игры ДО создания окна CTk!
 FONT_ISAAC = load_isaac_font()
 
-APP_TITLE = "Isaac LAN Bridge v2.8 — Repentance+"
-APP_VERSION = "2.8"
-MOD_VERSION = "2.2"
+APP_TITLE = "Isaac LAN Bridge v3.0 — Repentance+"
+APP_VERSION = "3.0"
+MOD_VERSION = "2.3"
 DEFAULT_PORT = 27055
 STEAM_APP_ID = "250900"
 INI_NAME = "isaac_lan_bridge.ini"
@@ -237,6 +242,7 @@ class LauncherApp(ctk.CTk):
         self._refresh_all()
         self.editor_view.reload_from_disk()
         self.history.start_watcher(self._get_isaac_dir, lambda: self.after(0, self._on_save_changed))
+        self.after(800, self._start_update_check)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ========================================================================
@@ -288,7 +294,7 @@ class LauncherApp(ctk.CTk):
             font=ctk.CTkFont(family=FONT_ISAAC, size=19),
             text_color=INK,
         ).pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(
+        self.version_pill = ctk.CTkLabel(
             hdr,
             text=f"v{APP_VERSION}",
             font=ctk.CTkFont(family=FONT_ISAAC, size=11),
@@ -297,7 +303,9 @@ class LauncherApp(ctk.CTk):
             corner_radius=9,
             padx=8,
             pady=1,
-        ).pack(side="left", pady=(0, 0))
+        )
+        self.version_pill.pack(side="left", pady=(0, 0))
+        self._update_info: dict | None = None
         ctk.CTkLabel(
             hdr,
             text=f"Desync Shield v{MOD_VERSION}  •  Wi-Fi / Porthole",
@@ -1486,6 +1494,74 @@ class LauncherApp(ctk.CTk):
                      font_family=FONT_ISAAC, font_size=10, command=_copy).pack(side="left")
         SketchButton(br, text="Закрыть", width=98, height=28, variant="ink", bg=PAPER_BG,
                      font_family=FONT_ISAAC, font_size=10, command=win.destroy).pack(side="right")
+
+    def _start_update_check(self):
+        def _worker():
+            info = check_latest_release(APP_VERSION, timeout=4.0)
+            if not info:
+                return
+
+            def _show_badge():
+                if not self.winfo_exists():
+                    return
+                self._update_info = info
+                self.version_pill.configure(
+                    text=f"↑ v{info['version']}",
+                    fg_color=GOLD_BG,
+                    text_color="#221814",
+                    cursor="hand2",
+                )
+                self.version_pill.bind("<Button-1>", lambda _e: self._prompt_self_update(info))
+                self._set_status(
+                    f"Доступно обновление Isaac LAN Bridge v{info['version']} — нажми на золотой значок в шапке.",
+                    AMBER_INK,
+                )
+
+            self.after(0, _show_badge)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _prompt_self_update(self, info: dict):
+        ver = info.get("version", "?")
+        notes = (info.get("notes") or "").strip()
+        short_notes = (notes[:420] + "...") if len(notes) > 420 else notes
+        body = f"Найдена новая версия Isaac LAN Bridge v{ver} (сейчас v{APP_VERSION})."
+        if short_notes:
+            body += f"\n\n{short_notes}"
+        if getattr(sys, "frozen", False) and info.get("exe_url"):
+            body += "\n\nСкачать, проверить SHA-256 и перезапустить?"
+        else:
+            body += "\n\nОткрыть страницу релиза на GitHub?"
+        if not messagebox.askyesno(f"Обновление v{ver}", body, parent=self):
+            return
+
+        if not getattr(sys, "frozen", False) or not info.get("exe_url"):
+            webbrowser.open(info.get("html_url") or "https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/latest")
+            return
+
+        dest = Path(tempfile.gettempdir()) / "IsaacLanBridge_update.exe"
+        self._set_status(f"Скачивание обновления v{ver}...", BLUE_INK)
+
+        def _worker():
+            ok, msg = download_and_verify_update(
+                info.get("exe_url", ""),
+                info.get("sha_url") or None,
+                dest,
+                on_progress=lambda pct: self._set_status(f"Скачивание v{ver}: {pct}%...", BLUE_INK),
+            )
+            if not ok:
+                self._set_status(msg, BLOOD_RED)
+                self.after(0, lambda: messagebox.showerror("Ошибка обновления", msg, parent=self))
+                return
+            ok_apply, amsg = apply_exe_self_update(dest)
+            if not ok_apply:
+                self._set_status(amsg, BLOOD_RED)
+                self.after(0, lambda: messagebox.showerror("Ошибка обновления", amsg, parent=self))
+                return
+            self._set_status(amsg, MOSS_GREEN)
+            self.after(200, self._on_close)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _launch_isaac(self):
         if self.sync_server and self.sync_server.running:

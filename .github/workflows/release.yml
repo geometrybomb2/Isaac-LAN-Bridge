@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip -r requirements.txt
+
+      - name: Run test suite
+        run: python tests/test_suite.py
+
+      - name: Setup MSYS2 MINGW32
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: false
+          install: mingw-w64-i686-gcc
+
+      - name: Build 32-bit winmm.dll
+        shell: msys2 {0}
+        run: |
+          mkdir -p build
+          i686-w64-mingw32-g++ -shared -O2 -std=c++17 -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup dll/winmm_bridge.cpp dll/winmm.def -o build/winmm.dll -lws2_32 -lwinmm
+
+      - name: Verify winmm.dll is PE32 (0x14c)
+        shell: pwsh
+        run: |
+          python -c "import struct, pathlib; b = pathlib.Path('build/winmm.dll').read_bytes(); pe = struct.unpack_from('<I', b, 0x3C)[0]; m = struct.unpack_from('<H', b, pe + 4)[0]; assert b[:2] == b'MZ' and m == 0x14C, f'Invalid machine: {hex(m)}'; print(f'winmm.dll OK: {len(b)} bytes, machine={hex(m)}')"
+
+      - name: Build IsaacLanBridge.exe
+        run: python -m PyInstaller --noconfirm --clean --distpath dist pyi_build/IsaacLanBridge.spec
+
+      - name: Package zip and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          python -c "import hashlib, zipfile, pathlib; dist = pathlib.Path('dist'); exe = dist / 'IsaacLanBridge.exe'; readme = pathlib.Path('docs/README_ДРУГУ.txt'); zpath = dist / 'Isaac-LAN-Bridge-Pack.zip';
+          z = zipfile.ZipFile(zpath, 'w', compression=zipfile.ZIP_DEFLATED);
+          z.write(exe, 'IsaacLanBridge.exe');
+          z.write(readme, 'README_ДРУГУ.txt');
+          z.close();
+          lines = [f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}' for p in (exe, zpath)];
+          (dist / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8');
+          print('\n'.join(lines))"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/IsaacLanBridge.exe
+            dist/Isaac-LAN-Bridge-Pack.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            > **Created with Google Antigravity** — всё в этом релизе (`winmm.dll` v2.0, `Online Desync Shield v2.3`, лаунчер, автообновление, тесты и CI/CD) создано с помощью Google Antigravity.
+
+            ### Состав релиза
+            - `IsaacLanBridge.exe` — готовый single-file лаунчер для Windows (без необходимости устанавливать Python).
+            - `Isaac-LAN-Bridge-Pack.zip` — архив для друга (`IsaacLanBridge.exe` + `README_ДРУГУ.txt`).
+            - `SHA256SUMS.txt` — контрольные суммы SHA-256 (используются встроенным автообновлением).
