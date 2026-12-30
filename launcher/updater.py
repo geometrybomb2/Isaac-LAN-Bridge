@@ -163,6 +163,18 @@ def download_and_verify_update(
     return True, "OK"
 
 
+def clean_pyinstaller_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Удаляет переменные окружения PyInstaller onefile (_MEI*, _PYI_*, TCL/TK),
+    чтобы перезапущенный .exe распаковался в собственную свежую папку."""
+    src = dict(os.environ if env is None else env)
+    drop_exact = {"TCL_LIBRARY", "TK_LIBRARY"}
+    for key in list(src.keys()):
+        uk = key.upper()
+        if uk.startswith("_MEI") or uk.startswith("_PYI_") or uk in drop_exact:
+            src.pop(key, None)
+    return src
+
+
 def apply_exe_self_update(new_exe: Path) -> tuple[bool, str]:
     """Подменяет текущий frozen .exe через временный self-deleting .bat и перезапускает."""
     if not getattr(sys, "frozen", False):
@@ -172,21 +184,40 @@ def apply_exe_self_update(new_exe: Path) -> tuple[bool, str]:
     bat_path = Path(tempfile.gettempdir()) / f"isaac_lan_update_{pid}.bat"
     script = (
         "@echo off\r\n"
+        "set _MEIPASS2=\r\n"
+        "set _PYI_APPLICATION_HOME_DIR=\r\n"
+        "set _PYI_PARENT_PROCESS_LEVEL=\r\n"
+        "set _PYI_ARCHIVE_FILE=\r\n"
+        "set _PYI_SPLASH_IPC=\r\n"
+        "set TCL_LIBRARY=\r\n"
+        "set TK_LIBRARY=\r\n"
         f":wait\r\n"
         f"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL\r\n"
         "if not errorlevel 1 (\r\n"
         "  timeout /t 1 /nobreak >NUL\r\n"
         "  goto wait\r\n"
         ")\r\n"
-        f"copy /Y \"{new_exe}\" \"{target}\" >NUL\r\n"
+        "set /a retries=0\r\n"
+        ":copy_loop\r\n"
+        f"copy /Y \"{new_exe}\" \"{target}\" >NUL 2>&1\r\n"
+        "if errorlevel 1 (\r\n"
+        "  set /a retries+=1\r\n"
+        "  if %retries% LSS 15 (\r\n"
+        "    timeout /t 1 /nobreak >NUL\r\n"
+        "    goto copy_loop\r\n"
+        "  )\r\n"
+        "  goto done\r\n"
+        ")\r\n"
         f"del /F /Q \"{new_exe}\" >NUL 2>&1\r\n"
         f"start \"\" \"{target}\"\r\n"
-        f"del /F /Q \"%~f0\" >NUL 2>&1\r\n"
+        ":done\r\n"
+        "del /F /Q \"%~f0\" >NUL 2>&1\r\n"
     )
     try:
         bat_path.write_text(script, encoding="utf-8")
         subprocess.Popen(
             ["cmd.exe", "/c", str(bat_path)],
+            env=clean_pyinstaller_env(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return True, "Обновление запущено, перезапуск..."

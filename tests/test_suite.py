@@ -293,7 +293,20 @@ def test_updater_helpers() -> None:
     got = updater.parse_sha256_for_file(sample_sums, "IsaacLanBridge.exe")
     assert got == "b" * 64
     assert updater.parse_sha256_for_file(sample_sums, "missing.exe") is None
-    print("[PASS] Updater version & SHA-256 helpers OK")
+
+    dirty_env = {
+        "PATH": r"C:\Windows\System32",
+        "SYSTEMROOT": r"C:\Windows",
+        "_MEIPASS2": r"C:\Temp\_MEI123",
+        "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI123",
+        "_PYI_PARENT_PROCESS_LEVEL": "2",
+        "_PYI_ARCHIVE_FILE": r"C:\App\IsaacLanBridge.exe",
+        "TCL_LIBRARY": r"C:\Temp\_MEI123\_tcl_data",
+        "TK_LIBRARY": r"C:\Temp\_MEI123\_tk_data",
+    }
+    cleaned = updater.clean_pyinstaller_env(dirty_env)
+    assert cleaned == {"PATH": r"C:\Windows\System32", "SYSTEMROOT": r"C:\Windows"}, f"Unexpected cleaned env: {cleaned}"
+    print("[PASS] Updater version, SHA-256 & PyInstaller env cleanup helpers OK")
 
 
 def test_dll_source_markers() -> None:
@@ -364,7 +377,7 @@ def test_ip_priority_and_no_host_self_sync() -> None:
     ]
 
     launcher_src = (LAUNCHER_DIR / "launcher.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "3.0.2"' in launcher_src
+    assert 'APP_VERSION = "3.0.3"' in launcher_src
     assert 'def _target_host(self)' not in launcher_src
     assert 'def _resolve_peer_target(' in launcher_src
 

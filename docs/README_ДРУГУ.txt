@@ -1,4 +1,7 @@
-=== Isaac LAN Bridge v3.0.2 + Online Desync Shield v2.3 ===
+=== Isaac LAN Bridge v3.0.3 + Online Desync Shield v2.3 ===
+
+Фикс v3.0.3:
+- Исправлена ошибка «Failed to load Python DLL ...\_MEI...\python312.dll» при автообновлении (очистка переменных окружения PyInstaller + повтор copy /Y при замене .exe).
 
 КРИТИЧЕСКИЙ ФИКС v3.0.2:
 - Исправлен winmm.dll из GitHub Actions: статически вшита libwinpthread-1.dll (раньше из-за динамической зависимости игра могла не запускаться после «Сохранить и применить»). После обновления нажми «Сохранить и применить» во вкладке «▶ СЕТЬ И МОД»!
