@@ -1,4 +1,4 @@
-# Isaac LAN Bridge v3.1 + Online Desync Shield v2.4
+# Isaac LAN Bridge v3.1.1 + Online Desync Shield v2.4
 
 > **Created with Google Antigravity**
 >
@@ -10,7 +10,7 @@
 
 ## Скачать готовый `.exe` / Download
 
-Готовая сборка для Windows (`IsaacLanBridge.exe`, архив `Isaac-LAN-Bridge-Pack.zip` с инструкцией для друга и `SHA256SUMS.txt`) доступна в разделе **[Releases → v3.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.1)**.
+Готовая сборка для Windows (`IsaacLanBridge.exe`, архив `Isaac-LAN-Bridge-Pack.zip` с инструкцией для друга и `SHA256SUMS.txt`) доступна в разделе **[Releases → v3.1.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.1.1)**.
 
 *(В репозитории хранится только чистый исходный код — бинарники собираются и прикрепляются к релизам через GitHub Actions.)*
 
@@ -28,7 +28,9 @@
 
 ---
 
-## Что нового в v3.1 / v3.0.3 / v3.0.2 / v3.0.1 / v3.0 / v2.4
+## Что нового в v3.1.1 / v3.1 / v3.0.3 / v3.0.2 / v3.0.1 / v3.0 / v2.4
+
+> **Фикс v3.1.1:** нормализация LF/CRLF для хэша `main.lua` (убирает ложное расхождение `31eff07d` vs `40cc8f9f`), `.gitattributes` (`eol=lf`), быстрый таймаут подключения `5 с` и однострочные сообщения об ошибках `WinError 10060/10061` без обрезки в статус-баре.
 
 > **Новое в v3.1 + Desync Shield v2.4:** сохранение и восстановление реального времени забега (`Game().TimeCounter`) в `save1.dat` (до повтора марок и после телепорта на этаж) — скоростные ачивки (например, *Zip!*) больше не выпадают случайно при откате, а таймер отображается в сводке сейва (`⏱ MM:SS`). Хэш `save1.dat` при этом не зависит от `TimeCounter`, чтобы не было ложных расхождений P1/P2.
 
@@ -71,7 +73,7 @@
 
 ## Быстрый старт / Quick Start
 
-1. Скачай `Isaac-LAN-Bridge-Pack.zip` (или `IsaacLanBridge.exe`) из [Releases v3.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.1).
+1. Скачай `Isaac-LAN-Bridge-Pack.zip` (или `IsaacLanBridge.exe`) из [Releases v3.1.1](https://github.com/geometrybomb2/Isaac-LAN-Bridge/releases/tag/v3.1.1).
 2. Запусти `IsaacLanBridge.exe` — папка с `isaac-ng.exe` определится автоматически.
 3. Открой вкладку **«▶ СЕТЬ И МОД»** → нажми **«Установить / обновить Desync Shield v2.3»** и **«Сохранить и применить»**.
 4. Для игры через **Porthole** / Wi-Fi / Radmin:

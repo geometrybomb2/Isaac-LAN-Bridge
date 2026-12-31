@@ -294,6 +294,16 @@ def _resolve_target(host: str, port: int) -> tuple[str | None, str | None]:
     return target, None
 
 
+def _format_net_error(prefix: str, target: str, port: int, exc: Exception) -> str:
+    we = getattr(exc, "winerror", None)
+    if we == 10060 or isinstance(exc, TimeoutError):
+        return f"{prefix}: нет ответа от {target}:{port} — у друга должна быть открыта «Лобби-сверка»."
+    if we == 10061 or isinstance(exc, ConnectionRefusedError):
+        return f"{prefix}: порт {target}:{port} закрыт — пусть друг откроет «Лобби-сверку»."
+    first_line = (str(exc).splitlines() or [type(exc).__name__])[0][:90]
+    return f"{prefix}: {first_line}"
+
+
 def ping_bridge_host(host: str, port: int, timeout: float = 2.0) -> tuple[bool, str]:
     target, err = _resolve_target(host, port)
     if not target:
@@ -314,7 +324,7 @@ def ping_bridge_host(host: str, port: int, timeout: float = 2.0) -> tuple[bool, 
             return True, f"OK! {target}:{port} — пинг {rtt:.1f} мс"
         return False, f"{target}:{port} — неожиданный ответ (type={mtype})."
     except OSError as exc:
-        return False, f"Нет связи с {target}:{port} ({exc})"
+        return False, _format_net_error("Нет связи", target, port, exc)
     finally:
         s.close()
 
@@ -348,7 +358,7 @@ def sync_with_peer(
             return False, f"{target}:{port} — повреждённый манифест.", None, rtt
         return True, f"Сверено с {target}:{port} ({rtt:.1f} мс)", remote, rtt
     except (OSError, ValueError) as exc:
-        return False, f"Нет связи с {target}:{port} ({exc})", None, 0.0
+        return False, _format_net_error("Нет связи", target, port, exc), None, 0.0
     finally:
         s.close()
 
@@ -365,10 +375,11 @@ def offer_save_to_peer(
     if not target:
         return False, err or "Хост не найден."
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    s.settimeout(min(5.0, timeout))
     try:
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         s.connect((target, port))
+        s.settimeout(timeout)
         s.sendall(pack_json_msg(MSG_SAVE_OFFER, {"summary": summary, "raw": raw_json}))
         res = recv_msg(s)
         if not res:
@@ -379,7 +390,7 @@ def offer_save_to_peer(
         obj = decode_json_payload(ch, payload) or {}
         return bool(obj.get("accepted")), str(obj.get("message") or ("Принято" if obj.get("accepted") else "Отклонено"))
     except (OSError, ValueError) as exc:
-        return False, f"Ошибка передачи save1.dat: {exc}"
+        return False, _format_net_error("Ошибка передачи сейва", target, port, exc)
     finally:
         s.close()
 
@@ -394,10 +405,11 @@ def request_save_from_peer(
     if not target:
         return False, err or "Хост не найден.", None, None
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    s.settimeout(min(5.0, timeout))
     try:
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         s.connect((target, port))
+        s.settimeout(timeout)
         s.sendall(pack_json_msg(MSG_SAVE_REQUEST, {"ts": time.time()}))
         res = recv_msg(s)
         if not res:
@@ -414,7 +426,7 @@ def request_save_from_peer(
             return False, "Получен некорректный save1.dat.", None, None
         return False, f"Неожиданный ответ (type={mtype}).", None, None
     except (OSError, ValueError) as exc:
-        return False, f"Ошибка запроса save1.dat: {exc}", None, None
+        return False, _format_net_error("Ошибка запроса сейва", target, port, exc), None, None
     finally:
         s.close()
 
@@ -433,10 +445,11 @@ def offer_mod_to_peer(
     if not target:
         return False, err or "Хост не найден."
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    s.settimeout(min(5.0, timeout))
     try:
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         s.connect((target, port))
+        s.settimeout(timeout)
         s.sendall(pack_json_msg(MSG_MOD_OFFER, {
             "version": version,
             "luaHash": lua_hash,
@@ -452,7 +465,7 @@ def offer_mod_to_peer(
         obj = decode_json_payload(ch, payload) or {}
         return bool(obj.get("accepted")), str(obj.get("message") or ("Обновлено" if obj.get("accepted") else "Отклонено"))
     except (OSError, ValueError) as exc:
-        return False, f"Ошибка передачи мода: {exc}"
+        return False, _format_net_error("Ошибка передачи мода", target, port, exc)
     finally:
         s.close()
 

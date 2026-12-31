@@ -40,6 +40,7 @@ from history_manager import (  # noqa: E402
     ItemCatalog,
     apply_mod_enable_states,
     compare_mod_lists,
+    compute_lua_hash,
     diff_checkpoints,
     format_diff_text,
     format_summary_text,
@@ -94,8 +95,8 @@ from updater import (  # noqa: E402
 # Регистрируем шрифт игры ДО создания окна CTk!
 FONT_ISAAC = load_isaac_font()
 
-APP_TITLE = "Isaac LAN Bridge v3.1 — Repentance+"
-APP_VERSION = "3.1"
+APP_TITLE = "Isaac LAN Bridge v3.1.1 — Repentance+"
+APP_VERSION = "3.1.1"
 MOD_VERSION = "2.4"
 DEFAULT_PORT = 27055
 STEAM_APP_ID = "250900"
@@ -365,7 +366,7 @@ class LauncherApp(ctk.CTk):
             text_color=INK,
             anchor="w",
             justify="left",
-            wraplength=632,
+            wraplength=0,
         )
         self.status_lbl.pack(fill="both", expand=True, padx=10, pady=1)
 
@@ -693,8 +694,12 @@ class LauncherApp(ctk.CTk):
             pass
 
     def _set_status(self, msg: str, color: str = INK):
+        single = " ".join(str(msg or "").splitlines()).strip()
+        if len(single) > 96:
+            single = single[:95].rstrip() + "…"
+
         def _do():
-            self.status_var.set(msg)
+            self.status_var.set(single)
             self.status_lbl.configure(text_color=color)
         self.after(0, _do)
 
@@ -1157,7 +1162,7 @@ class LauncherApp(ctk.CTk):
             return
         main_bytes = ml.read_bytes()
         main_lua, meta_xml = main_bytes.decode("utf-8"), mx.read_text(encoding="utf-8")
-        lua_hash = hashlib.sha256(main_bytes).hexdigest()[:8]
+        lua_hash = compute_lua_hash(main_bytes)
         sh = next((m for m in scan_installed_mods(d) if m["folder"] == MOD_DIR_NAME), None)
         ver = (sh.get("version") if sh else MOD_VERSION) or MOD_VERSION
         if not messagebox.askyesno("Отправка Desync Shield", f"Отправить другу v{ver} ({lua_hash})?", parent=self):

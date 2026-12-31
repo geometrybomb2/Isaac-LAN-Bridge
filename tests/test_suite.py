@@ -387,7 +387,7 @@ def test_ip_priority_and_no_host_self_sync() -> None:
     ]
 
     launcher_src = (LAUNCHER_DIR / "launcher.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "3.1"' in launcher_src
+    assert 'APP_VERSION = "3.1.1"' in launcher_src
     assert 'def _target_host(self)' not in launcher_src
     assert 'def _resolve_peer_target(' in launcher_src
 
@@ -428,7 +428,24 @@ def test_ip_priority_and_no_host_self_sync() -> None:
     assert dummy._resolve_peer_target("sync", silent=True) is None
     dummy.sync_server.running = False
     assert dummy._resolve_peer_target("sync", silent=True) == "127.0.0.1"
-    print("[PASS] IP priority & host self-sync protection OK")
+
+    # LF vs CRLF luaHash normalization (fixes false 31eff07d vs 40cc8f9f mismatch)
+    assert hm.compute_lua_hash(b"a\nb\n") == hm.compute_lua_hash(b"a\r\nb\r\n")
+    raw_lua = (MOD_DIR / "main.lua").read_bytes()
+    lf_lua = raw_lua.replace(b"\r\n", b"\n")
+    crlf_lua = lf_lua.replace(b"\n", b"\r\n")
+    assert hm.compute_lua_hash(lf_lua) == hm.compute_lua_hash(crlf_lua)
+
+    # Concise single-line error formatting for WinError 10060 / 10061
+    e10060 = OSError("timeout")
+    e10060.winerror = 10060
+    m60 = sp._format_net_error("Ошибка передачи мода", "10.99.53.49", 27055, e10060)
+    assert "\n" not in m60 and "Лобби-сверка" in m60
+    e10061 = OSError("refused")
+    e10061.winerror = 10061
+    m61 = sp._format_net_error("Нет связи", "10.99.53.49", 27055, e10061)
+    assert "\n" not in m61 and "закрыт" in m61
+    print("[PASS] IP priority, host self-sync, LF/CRLF luaHash & concise net errors OK")
 
 
 def main() -> None:

@@ -741,6 +741,12 @@ class HistoryManager:
 # Сканирование и сравнение модов
 # ============================================================================
 
+def compute_lua_hash(data: bytes) -> str:
+    """Нормализует переводы строк (CRLF/CR → LF), чтобы хэш main.lua совпадал на любых ОС/сборках."""
+    normalized = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(normalized).hexdigest()[:8]
+
+
 def scan_installed_mods(isaac_dir: Path) -> list[dict]:
     mods_root = isaac_dir / "mods"
     if not mods_root.is_dir():
@@ -769,7 +775,7 @@ def scan_installed_mods(isaac_dir: Path) -> list[dict]:
             ml = entry / "main.lua"
             if ml.is_file():
                 try:
-                    lua_hash = hashlib.sha256(ml.read_bytes()).hexdigest()[:8]
+                    lua_hash = compute_lua_hash(ml.read_bytes())
                 except OSError:
                     pass
         result.append({
